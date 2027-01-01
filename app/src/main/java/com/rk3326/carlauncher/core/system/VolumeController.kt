@@ -36,7 +36,13 @@ class VolumeController(context: Context) {
         if (registered) return
         val filter = IntentFilter(VOLUME_CHANGED_ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            runCatching {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            }.onFailure {
+                runCatching {
+                    appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                }
+            }
         } else {
             appContext.registerReceiver(receiver, filter)
         }

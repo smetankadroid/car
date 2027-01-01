@@ -617,7 +617,13 @@ fun TrackCoverArt(
     modifier: Modifier = Modifier,
 ) {
     val trackColors = LocalTrackColors.current
-    val gradient = remember(track?.id, track?.demoAccentHex, track?.demoSecondaryHex) {
+    val gradient = remember(
+        track?.id,
+        track?.demoAccentHex,
+        track?.demoSecondaryHex,
+        trackColors.accent,
+        trackColors.musicCardElevated,
+    ) {
         val c1 = if (track != null && track.isDemo) Color(track.demoAccentHex.toInt()) else trackColors.accent
         val c2 = if (track != null && track.isDemo) Color(track.demoSecondaryHex.toInt()) else trackColors.musicCardElevated
         Brush.linearGradient(listOf(c1, c2))

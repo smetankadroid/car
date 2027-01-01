@@ -1,6 +1,7 @@
 package com.rk3326.carlauncher
 
 import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -51,8 +52,17 @@ class MainActivity : ComponentActivity() {
                     viewModel.onLocationPermissionGranted()
                     viewModel.showToast("Доступ к GPS получен")
                 } else {
-                    viewModel.showToast("Без GPS-разрешения карта и камеры работают в демо-режиме")
+                    viewModel.showToast("Без GPS-разрешения карта и камеры работают по последней точке")
                 }
+            }
+
+            val notificationLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                viewModel.refreshPermissions()
+                viewModel.showToast(
+                    if (granted) "Уведомления разрешены" else "Уведомления отклонены",
+                )
             }
 
             val speedcamPicker = rememberLauncherForActivityResult(
@@ -72,6 +82,13 @@ class MainActivity : ComponentActivity() {
                             ),
                         )
                     },
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            viewModel.refreshPermissions()
+                        }
+                    },
                     onPickSpeedcamFile = {
                         speedcamPicker.launch(
                             arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"),
@@ -85,6 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissions()
+        viewModel.refreshClock()
         applySystemBars(viewModel.settings.value.fullscreenImmersive)
         viewModel.applyWindowBrightness(window)
     }

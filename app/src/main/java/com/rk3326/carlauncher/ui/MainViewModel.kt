@@ -25,6 +25,7 @@ import com.rk3326.carlauncher.core.navigation.NavigationTracker
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
 import com.rk3326.carlauncher.core.navigation.RoutePreviewState
+import com.rk3326.carlauncher.core.navigation.TomTomKeyState
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.DirectionType
 import com.rk3326.carlauncher.core.speedcam.GeoMath
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -150,6 +152,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _overviewPulse = MutableStateFlow(0)
     val overviewPulse: StateFlow<Int> = _overviewPulse.asStateFlow()
 
+    private val _recenterPulse = MutableStateFlow(0)
+    val recenterPulse: StateFlow<Int> = _recenterPulse.asStateFlow()
+
+    private val _isSettingsLoaded = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = _isSettingsLoaded.asStateFlow()
+
+    private val _tomtomKeyState = MutableStateFlow<TomTomKeyState>(TomTomKeyState.NotConfigured)
+    val tomtomKeyState: StateFlow<TomTomKeyState> = _tomtomKeyState.asStateFlow()
+
     private var activeRoute: NavigationRoute? = null
     private var lastRerouteAttemptMs: Long = 0L
     private var lastSavedLocationLat: Double? = null
@@ -178,7 +189,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var testAlertJob: Job? = null
     private var routeJob: Job? = null
     private var reverseGeocodeJob: Job? = null
+    private var placeSearchJob: Job? = null
+    private var trackSearchJob: Job? = null
+    private var toastJob: Job? = null
     private var lastAppliedToken: String? = null
+    private var lastAppliedTomTomKey: String? = null
 
     init {
         container.clockTicker.register()
@@ -213,6 +228,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.speedcamRepository.initialize(initial.importedSpeedcamName)
             gpsTracker.setDemoRouteEnabled(initial.demoGpsEnabled)
 
+            lastAppliedTomTomKey = initial.tomtomApiKey
+            container.routingClient.setTomTomApiKey(initial.tomtomApiKey)
+            _tomtomKeyState.value = if (initial.tomtomApiKey.isNotBlank()) {
+                TomTomKeyState.Valid
+            } else {
+                TomTomKeyState.NotConfigured
+            }
+            _isSettingsLoaded.value = true
+
             lastAppliedToken = initial.yandexToken
             if (initial.yandexToken.isNotBlank()) {
                 val result = container.musicRepository.applyToken(initial.yandexToken)
@@ -225,6 +249,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _settings.value = updated
                 _recentDestinations.value = parseRecentDestinations(updated.recentDestinationsSerialized)
                 gpsTracker.setDemoRouteEnabled(updated.demoGpsEnabled)
+                if (updated.tomtomApiKey != lastAppliedTomTomKey) {
+                    lastAppliedTomTomKey = updated.tomtomApiKey
+                    container.routingClient.setTomTomApiKey(updated.tomtomApiKey)
+                    _tomtomKeyState.value = if (updated.tomtomApiKey.isBlank()) {
+                        TomTomKeyState.NotConfigured
+                    } else {
+                        TomTomKeyState.Valid
+                    }
+                }
                 if (updated.yandexToken != lastAppliedToken) {
                     lastAppliedToken = updated.yandexToken
                     if (updated.yandexToken.isBlank()) {
@@ -409,6 +442,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _routePreview.value = null
         _pickedPoint.value = null
         _isPreviewLoading.value = false
+        _recenterPulse.value += 1
     }
 
     fun requestRouteOverview() {
@@ -426,27 +460,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isPreviewLoading.value = false
         container.voiceNavigator.resetRouteAnnouncements()
         gpsTracker.setDemoNavigationGeometry(null)
+        _recenterPulse.value += 1
     }
 
     fun toggleVoiceMute() = container.voiceNavigator.toggleMute()
 
     fun searchPlaces(query: String, boundedOnly: Boolean = false) {
         val loc = carLocation.value
-        viewModelScope.launch {
+        placeSearchJob?.cancel()
+        placeSearchJob = viewModelScope.launch {
             _isSearchingPlaces.value = true
-            container.routingClient.searchPlaces(
-                query = query,
-                biasLat = loc.latitude,
-                biasLon = loc.longitude,
-                boundedOnly = boundedOnly,
-            ).fold(
-                onSuccess = { _placeResults.value = it },
-                onFailure = { err ->
-                    _placeResults.value = emptyList()
-                    showToast("Ошибка поиска: ${err.message}")
-                },
-            )
-            _isSearchingPlaces.value = false
+            try {
+                container.routingClient.searchPlaces(
+                    query = query,
+                    biasLat = loc.latitude,
+                    biasLon = loc.longitude,
+                    boundedOnly = boundedOnly,
+                ).fold(
+                    onSuccess = { if (isActive) _placeResults.value = it },
+                    onFailure = { err ->
+                        if (isActive) {
+                            _placeResults.value = emptyList()
+                            showToast("Ошибка поиска: ${err.message}")
+                        }
+                    },
+                )
+            } finally {
+                if (isActive) _isSearchingPlaces.value = false
+            }
         }
     }
 
@@ -786,16 +827,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchTracks(query: String) {
-        viewModelScope.launch {
+        trackSearchJob?.cancel()
+        trackSearchJob = viewModelScope.launch {
             _isLibraryLoading.value = true
-            container.musicRepository.searchTracks(query).onSuccess { _searchResults.value = it }
-            _isLibraryLoading.value = false
+            try {
+                container.musicRepository.searchTracks(query).onSuccess {
+                    if (isActive) _searchResults.value = it
+                }
+            } finally {
+                if (isActive) _isLibraryLoading.value = false
+            }
         }
     }
 
     // System controls
+    fun refreshClock() = container.clockTicker.refreshNow()
     fun volumeUp() = container.volumeController.increment()
     fun volumeDown() = container.volumeController.decrement()
+
+    fun saveAndVerifyTomTomKey(rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            clearTomTomKey()
+            return
+        }
+        viewModelScope.launch {
+            _tomtomKeyState.value = TomTomKeyState.Checking
+            container.routingClient.validateTomTomKey(trimmed).fold(
+                onSuccess = {
+                    lastAppliedTomTomKey = trimmed
+                    container.routingClient.setTomTomApiKey(trimmed)
+                    container.preferences.setTomTomApiKey(trimmed)
+                    _tomtomKeyState.value = TomTomKeyState.Valid
+                    showToast("Ключ TomTom сохранён — пробки включены")
+                },
+                onFailure = { err ->
+                    val message = err.message ?: "Неверный ключ"
+                    _tomtomKeyState.value = TomTomKeyState.Invalid(message)
+                    showToast("TomTom: $message")
+                },
+            )
+        }
+    }
+
+    fun clearTomTomKey() {
+        lastAppliedTomTomKey = ""
+        container.routingClient.setTomTomApiKey("")
+        _tomtomKeyState.value = TomTomKeyState.NotConfigured
+        viewModelScope.launch { container.preferences.setTomTomApiKey("") }
+        showToast("Ключ TomTom удалён — используется Valhalla")
+    }
+
+    fun setTrafficLayerEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setTrafficLayerEnabled(enabled) }
+    }
+
+    fun toggleTrafficLayer() {
+        setTrafficLayerEnabled(!_settings.value.trafficLayerEnabled)
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch { container.preferences.setOnboardingCompleted(true) }
+    }
+
+    fun reopenOnboarding() {
+        viewModelScope.launch { container.preferences.setOnboardingCompleted(false) }
+    }
 
     fun setBrightness(level: Float, window: android.view.Window?) {
         container.brightnessController.setState(level, _settings.value.mcuSoftwareDimEnabled, window)
@@ -912,10 +1009,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun showToast(message: String) {
+        toastJob?.cancel()
         _statusToast.value = message
-        viewModelScope.launch {
+        toastJob = viewModelScope.launch {
             delay(3_200L)
-            if (_statusToast.value == message) _statusToast.value = null
+            if (isActive && _statusToast.value == message) _statusToast.value = null
         }
     }
 

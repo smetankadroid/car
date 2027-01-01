@@ -11,6 +11,7 @@ import android.util.LruCache
 import com.rk3326.carlauncher.core.navigation.NavigationRoute
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.RoutePoint
+import com.rk3326.carlauncher.core.speedcam.GeoMath
 import com.rk3326.carlauncher.core.speedcam.Speedcam
 import com.rk3326.carlauncher.core.system.MapStylePref
 import okhttp3.OkHttpClient
@@ -28,21 +29,26 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Low-overhead 2D MapLibre Native implementation optimized for RK3326 / Mali-G31:
  * - Strictly `SurfaceView` (`textureMode(false)`).
  * - Strictly 2D (`tilt = 0`, tilt gestures disabled, pitch clamped to `0.0`).
  * - Default: OpenFreeMap Dark 2D vector style with automatic fallback to ArcGIS Dark Gray raster.
- * - Multi-route rendering (active + dimmed alternatives), lower-third navigator camera padding,
- *   speed-adaptive zoom, overview fitting, destination pin, and tap/long-press picking.
+ * - Optional live TomTom traffic flow raster overlay placed underneath routes & markers.
+ * - Multi-route rendering, lower-third navigator camera padding, speed-adaptive zoom,
+ *   stationary camera jitter guard, overview fitting, destination pin, and tap picking.
  */
 class MapLibreMapController(
     private val context: Context,
@@ -57,6 +63,10 @@ class MapLibreMapController(
     private var styleLoaded: Boolean = false
     private var didFallbackToRaster: Boolean = false
 
+    private var trafficApiKey: String = ""
+    private var trafficEnabled: Boolean = false
+    private var appliedTrafficSignature: String = ""
+
     private var lastCarLocation: CarLocation? = null
     private var lastSpeedcams: List<Speedcam> = emptyList()
     private var lastPrimaryRoute: List<RoutePoint>? = null
@@ -66,6 +76,12 @@ class MapLibreMapController(
 
     private var isNavigationActive: Boolean = false
     private var lastManualZoomOrPanMs: Long = 0L
+
+    private var lastCameraLat: Double = Double.NaN
+    private var lastCameraLon: Double = Double.NaN
+    private var lastCameraBearing: Double = Double.NaN
+    private var lastCameraZoom: Double = Double.NaN
+    private var lastCameraTopPad: Double = Double.NaN
 
     private val speedSignCache = LruCache<Int, Bitmap>(16)
 
@@ -92,7 +108,9 @@ class MapLibreMapController(
                     .bearing(0.0)
                     .build(),
             )
-        MapView(context, options)
+        MapView(context, options).apply {
+            onCreate(null)
+        }
     }
 
     init {
@@ -120,6 +138,7 @@ class MapLibreMapController(
             libreMap.addOnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     lastManualZoomOrPanMs = System.currentTimeMillis()
+                    resetCameraCache()
                     if (isCenteredOnCar) {
                         isCenteredOnCar = false
                         onFollowStateChanged(followMode, false)
@@ -168,6 +187,31 @@ class MapLibreMapController(
                 libreMap.cameraPosition.zoom.coerceIn(11.0, 17.5)
             }
             val topPadding = navigatorTopPaddingPx()
+
+            // Skip redundant stationary camera animations to save Mali-G31 GPU cycles
+            if (animate && !lastCameraLat.isNaN()) {
+                val movedMeters = GeoMath.distanceMeters(
+                    lastCameraLat,
+                    lastCameraLon,
+                    location.latitude,
+                    location.longitude,
+                )
+                if (
+                    movedMeters < 0.5 &&
+                    bearingDiff(bearing, lastCameraBearing) < 1.5 &&
+                    abs(targetZoom - lastCameraZoom) < 0.05 &&
+                    abs(topPadding - lastCameraTopPad) < 2.0
+                ) {
+                    return
+                }
+            }
+
+            lastCameraLat = location.latitude
+            lastCameraLon = location.longitude
+            lastCameraBearing = bearing
+            lastCameraZoom = targetZoom
+            lastCameraTopPad = topPadding
+
             val position = CameraPosition.Builder()
                 .target(LatLng(location.latitude, location.longitude))
                 .zoom(targetZoom)
@@ -245,6 +289,7 @@ class MapLibreMapController(
     override fun setNavigationActive(active: Boolean) {
         if (isNavigationActive == active) return
         isNavigationActive = active
+        resetCameraCache()
         if (isCenteredOnCar) {
             lastCarLocation?.let { updateCarLocation(it, animate = true) }
         }
@@ -263,7 +308,7 @@ class MapLibreMapController(
             if (firstLat == null || firstLon == null) {
                 firstLat = lat
                 firstLon = lon
-            } else if (kotlin.math.abs(lat - firstLat!!) > 1e-5 || kotlin.math.abs(lon - firstLon!!) > 1e-5) {
+            } else if (abs(lat - firstLat!!) > 1e-5 || abs(lon - firstLon!!) > 1e-5) {
                 hasSpread = true
             }
             count++
@@ -282,6 +327,7 @@ class MapLibreMapController(
         if (count < 2 || !hasSpread) return
 
         isCenteredOnCar = false
+        resetCameraCache()
         onFollowStateChanged(followMode, false)
         runCatching {
             val bounds = builder.build()
@@ -314,16 +360,23 @@ class MapLibreMapController(
         followMode = CameraFollowMode.COURSE_UP
         isCenteredOnCar = true
         lastManualZoomOrPanMs = 0L
+        resetCameraCache()
         onFollowStateChanged(followMode, true)
         lastCarLocation?.let { loc ->
             val libreMap = map ?: return
+            val topPad = navigatorTopPaddingPx()
             val position = CameraPosition.Builder()
                 .target(LatLng(loc.latitude, loc.longitude))
                 .zoom(NAV_ZOOM)
                 .bearing(loc.bearingDeg.toDouble())
                 .tilt(0.0)
-                .padding(0.0, navigatorTopPaddingPx(), 0.0, 0.0)
+                .padding(0.0, topPad, 0.0, 0.0)
                 .build()
+            lastCameraLat = loc.latitude
+            lastCameraLon = loc.longitude
+            lastCameraBearing = loc.bearingDeg.toDouble()
+            lastCameraZoom = NAV_ZOOM
+            lastCameraTopPad = topPad
             libreMap.animateCamera(CameraUpdateFactory.newCameraPosition(position), 500)
         }
     }
@@ -331,18 +384,25 @@ class MapLibreMapController(
     override fun recenter() {
         isCenteredOnCar = true
         lastManualZoomOrPanMs = 0L
+        resetCameraCache()
         onFollowStateChanged(followMode, true)
         lastCarLocation?.let { loc ->
             val libreMap = map ?: return
             val bearing = if (followMode == CameraFollowMode.COURSE_UP) loc.bearingDeg.toDouble() else 0.0
             val zoom = if (isNavigationActive) adaptiveZoomForSpeed(loc.speedKmh) else DEFAULT_ZOOM
+            val topPad = navigatorTopPaddingPx()
             val position = CameraPosition.Builder()
                 .target(LatLng(loc.latitude, loc.longitude))
                 .zoom(zoom)
                 .bearing(bearing)
                 .tilt(0.0)
-                .padding(0.0, navigatorTopPaddingPx(), 0.0, 0.0)
+                .padding(0.0, topPad, 0.0, 0.0)
                 .build()
+            lastCameraLat = loc.latitude
+            lastCameraLon = loc.longitude
+            lastCameraBearing = bearing
+            lastCameraZoom = zoom
+            lastCameraTopPad = topPad
             libreMap.animateCamera(CameraUpdateFactory.newCameraPosition(position), 400)
         }
     }
@@ -354,6 +414,7 @@ class MapLibreMapController(
             CameraFollowMode.COURSE_UP
         }
         isCenteredOnCar = true
+        resetCameraCache()
         onFollowStateChanged(followMode, true)
         lastCarLocation?.let { updateCarLocation(it, animate = true) }
         return followMode
@@ -361,11 +422,13 @@ class MapLibreMapController(
 
     override fun zoomIn() {
         lastManualZoomOrPanMs = System.currentTimeMillis()
+        resetCameraCache()
         map?.animateCamera(CameraUpdateFactory.zoomIn(), 250)
     }
 
     override fun zoomOut() {
         lastManualZoomOrPanMs = System.currentTimeMillis()
+        resetCameraCache()
         map?.animateCamera(CameraUpdateFactory.zoomOut(), 250)
     }
 
@@ -373,7 +436,68 @@ class MapLibreMapController(
         if (currentStylePref == style && styleLoaded) return
         currentStylePref = style
         didFallbackToRaster = false
+        appliedTrafficSignature = ""
         applyStyle(style)
+    }
+
+    override fun setTrafficOverlay(apiKey: String, enabled: Boolean) {
+        trafficApiKey = apiKey.trim()
+        trafficEnabled = enabled
+        if (!styleLoaded) return
+        val style = map?.style ?: return
+        syncTrafficLayer(style)
+    }
+
+    private fun syncTrafficLayer(style: Style) {
+        val flowStyle = if (currentStylePref == MapStylePref.DAY_OSM) "relative0" else "relative0-dark"
+        val signature = if (trafficEnabled && trafficApiKey.isNotBlank()) {
+            "$flowStyle|$trafficApiKey"
+        } else {
+            ""
+        }
+        if (signature == appliedTrafficSignature && (signature.isEmpty() || style.getLayer(TRAFFIC_LAYER_ID) != null)) {
+            return
+        }
+        appliedTrafficSignature = signature
+
+        runCatching { style.removeLayer(TRAFFIC_LAYER_ID) }
+        runCatching { style.removeSource(TRAFFIC_SOURCE_ID) }
+
+        if (signature.isEmpty()) return
+
+        runCatching {
+            val tileUrl =
+                "https://api.tomtom.com/traffic/map/4/tile/flow/$flowStyle/{z}/{x}/{y}.png?key=$trafficApiKey&tileSize=256"
+            val tileSet = TileSet("2.1.0", tileUrl).apply {
+                minZoom = 6f
+                maxZoom = 20f
+            }
+            val source = RasterSource(TRAFFIC_SOURCE_ID, tileSet, 256)
+            style.addSource(source)
+
+            val trafficLayer = RasterLayer(TRAFFIC_LAYER_ID, TRAFFIC_SOURCE_ID).withProperties(
+                PropertyFactory.rasterOpacity(0.88f),
+                PropertyFactory.rasterFadeDuration(150f),
+            )
+            if (style.getLayer(ALT_ROUTE_CASING_LAYER_ID) != null) {
+                style.addLayerBelow(trafficLayer, ALT_ROUTE_CASING_LAYER_ID)
+            } else {
+                style.addLayer(trafficLayer)
+            }
+        }
+    }
+
+    private fun resetCameraCache() {
+        lastCameraLat = Double.NaN
+        lastCameraLon = Double.NaN
+        lastCameraBearing = Double.NaN
+        lastCameraZoom = Double.NaN
+        lastCameraTopPad = Double.NaN
+    }
+
+    private fun bearingDiff(a: Double, b: Double): Double {
+        val d = abs(a - b) % 360.0
+        return if (d > 180.0) 360.0 - d else d
     }
 
     private fun navigatorTopPaddingPx(): Double {
@@ -394,6 +518,7 @@ class MapLibreMapController(
     private fun applyStyle(stylePref: MapStylePref) {
         val libreMap = map ?: return
         styleLoaded = false
+        appliedTrafficSignature = ""
         val styleBuilder = when (stylePref) {
             MapStylePref.DARK_AUTO -> Style.Builder().fromUri(OPENFREEMAP_DARK_STYLE_URL)
             MapStylePref.DARK_RASTER -> Style.Builder().fromJson(DARK_RASTER_STYLE_JSON)
@@ -483,7 +608,11 @@ class MapLibreMapController(
                 ),
             )
 
+            // Live TomTom traffic flow overlay right below alt route casing
+            syncTrafficLayer(style)
+
             styleLoaded = true
+            resetCameraCache()
             lastCarLocation?.let { updateCarLocation(it, animate = false) }
             updateVisibleSpeedcams(lastSpeedcams)
             updateRoutes(lastPrimaryRoute, lastAltRoutes, lastRouteDestination)
@@ -605,6 +734,8 @@ class MapLibreMapController(
         private const val NAV_ZOOM = 16.8
         private const val MANUAL_ZOOM_HOLD_MS = 12_000L
         private const val MAX_RENDERED_CAMERAS = 25
+        private const val TRAFFIC_SOURCE_ID = "tomtom-traffic-source"
+        private const val TRAFFIC_LAYER_ID = "tomtom-traffic-layer"
         private const val ALT_ROUTE_SOURCE_ID = "alt-route-source"
         private const val ALT_ROUTE_CASING_LAYER_ID = "alt-route-casing-layer"
         private const val ALT_ROUTE_LINE_LAYER_ID = "alt-route-line-layer"
@@ -619,7 +750,7 @@ class MapLibreMapController(
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
-        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.4 (Android; MapLibre)"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.5 (Android; MapLibre)"
         private const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 
         @Volatile

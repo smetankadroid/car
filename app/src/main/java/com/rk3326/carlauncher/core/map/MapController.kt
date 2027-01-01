@@ -50,4 +50,5 @@ interface MapController {
     fun zoomIn()
     fun zoomOut()
     fun setMapStyle(style: MapStylePref)
+    fun setTrafficOverlay(apiKey: String, enabled: Boolean)
 }

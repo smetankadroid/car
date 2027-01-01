@@ -37,6 +37,9 @@ data class LauncherSettings(
     val recentDestinationsSerialized: String = "",
     val lastKnownLat: Double? = null,
     val lastKnownLon: Double? = null,
+    val tomtomApiKey: String = "",
+    val trafficLayerEnabled: Boolean = true,
+    val onboardingCompleted: Boolean = false,
 )
 
 class LauncherPreferences(private val context: Context) {
@@ -55,6 +58,9 @@ class LauncherPreferences(private val context: Context) {
         val RECENT_DESTINATIONS = stringPreferencesKey("recent_destinations")
         val LAST_KNOWN_LAT = doublePreferencesKey("last_known_lat")
         val LAST_KNOWN_LON = doublePreferencesKey("last_known_lon")
+        val TOMTOM_API_KEY = stringPreferencesKey("tomtom_api_key")
+        val TRAFFIC_ENABLED = booleanPreferencesKey("traffic_layer_enabled")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
@@ -77,6 +83,9 @@ class LauncherPreferences(private val context: Context) {
             recentDestinationsSerialized = prefs[Keys.RECENT_DESTINATIONS].orEmpty(),
             lastKnownLat = prefs[Keys.LAST_KNOWN_LAT],
             lastKnownLon = prefs[Keys.LAST_KNOWN_LON],
+            tomtomApiKey = prefs[Keys.TOMTOM_API_KEY].orEmpty(),
+            trafficLayerEnabled = prefs[Keys.TRAFFIC_ENABLED] ?: true,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
         )
     }
 
@@ -121,6 +130,18 @@ class LauncherPreferences(private val context: Context) {
 
     suspend fun setKaraokeEnabled(enabled: Boolean) {
         context.carLauncherDataStore.edit { it[Keys.KARAOKE_ENABLED] = enabled }
+    }
+
+    suspend fun setTomTomApiKey(key: String) {
+        context.carLauncherDataStore.edit { it[Keys.TOMTOM_API_KEY] = key.trim() }
+    }
+
+    suspend fun setTrafficLayerEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.TRAFFIC_ENABLED] = enabled }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     }
 
     suspend fun setLastKnownLocation(lat: Double, lon: Double) {

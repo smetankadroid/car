@@ -1,0 +1,201 @@
+package com.rk3326.carlauncher.core.navigation
+
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TomTomParserTest {
+    private val client = TomTomClient(OkHttpClient())
+
+    @Test
+    fun parseRoutesJson_parsesAlternativesTrafficDelayAndInstructions() {
+        val json = """
+            {
+              "routes": [
+                {
+                  "summary": {
+                    "lengthInMeters": 6200,
+                    "travelTimeInSeconds": 900,
+                    "trafficDelayInSeconds": 240
+                  },
+                  "legs": [
+                    {
+                      "points": [
+                        {"latitude": 55.7510, "longitude": 37.6180},
+                        {"latitude": 55.7550, "longitude": 37.6200},
+                        {"latitude": 55.7600, "longitude": 37.6250}
+                      ]
+                    }
+                  ],
+                  "guidance": {
+                    "instructions": [
+                      {
+                        "routeOffsetInMeters": 0,
+                        "pointIndex": 0,
+                        "maneuver": "DEPART",
+                        "message": "Выезжайте на Тверскую улицу",
+                        "street": "Тверская улица"
+                      },
+                      {
+                        "routeOffsetInMeters": 1200,
+                        "pointIndex": 1,
+                        "maneuver": "ROUNDABOUT_RIGHT",
+                        "roundaboutExitNumber": 2,
+                        "message": "На круге второй съезд",
+                        "street": "Садовое кольцо"
+                      },
+                      {
+                        "routeOffsetInMeters": 6200,
+                        "pointIndex": 2,
+                        "maneuver": "ARRIVE",
+                        "message": "Вы прибыли"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "summary": {
+                    "lengthInMeters": 5400,
+                    "travelTimeInSeconds": 720,
+                    "trafficDelayInSeconds": 60
+                  },
+                  "legs": [
+                    {
+                      "points": [
+                        {"latitude": 55.7510, "longitude": 37.6180},
+                        {"latitude": 55.7600, "longitude": 37.6250}
+                      ]
+                    }
+                  ],
+                  "guidance": {
+                    "instructions": [
+                      {
+                        "routeOffsetInMeters": 0,
+                        "point": {"latitude": 55.7510, "longitude": 37.6180},
+                        "maneuver": "TURN_LEFT",
+                        "street": "Бульварное кольцо"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val routes = client.parseRoutesJson(
+            body = json,
+            destLat = 55.7600,
+            destLon = 37.6250,
+            destinationName = "Центр",
+        )
+
+        assertEquals(2, routes.size)
+        // Sorted by travelTimeInSeconds ascending (720s first, then 900s)
+        assertEquals(720.0, routes[0].totalDurationSeconds, 0.01)
+        assertEquals(60, routes[0].trafficDelaySeconds)
+        assertEquals(ManeuverType.TURN_LEFT, routes[0].steps[0].maneuver)
+        assertEquals("Налево", routes[0].steps[0].instructionRu)
+
+        val second = routes[1]
+        assertEquals(900.0, second.totalDurationSeconds, 0.01)
+        assertEquals(240, second.trafficDelaySeconds)
+        assertEquals(3, second.geometry.size)
+        assertEquals(3, second.steps.size)
+        assertEquals(ManeuverType.DEPART, second.steps[0].maneuver)
+        assertEquals(1200.0, second.steps[0].distanceMeters, 0.01)
+        assertEquals(ManeuverType.ROUNDABOUT, second.steps[1].maneuver)
+        assertEquals("2-й съезд", second.steps[1].instructionRu)
+        assertEquals(2, second.steps[1].roundaboutExit)
+        assertEquals(1, second.steps[1].shapeIndex)
+        assertEquals(5000.0, second.steps[1].distanceMeters, 0.01)
+        assertEquals(ManeuverType.ARRIVE, second.steps[2].maneuver)
+    }
+
+    @Test
+    fun parseSearchJson_extractsPoiSubtitleAndDistance() {
+        val json = """
+            {
+              "results": [
+                {
+                  "dist": 412.6,
+                  "poi": {"name": "Кофемания"},
+                  "address": {
+                    "streetNameAndNumber": "Большая Никитская, 13",
+                    "municipality": "Москва",
+                    "countrySubdivision": "Москва"
+                  },
+                  "position": {"lat": 55.7565, "lon": 37.6032}
+                },
+                {
+                  "dist": 1850.2,
+                  "address": {
+                    "streetName": "улица Арбат",
+                    "streetNumber": "24",
+                    "municipality": "Москва",
+                    "countrySubdivision": "Центральный округ"
+                  },
+                  "position": {"lat": 55.7495, "lon": 37.5910}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val results = client.parseSearchJson(json)
+        assertEquals(2, results.size)
+
+        assertEquals("Кофемания", results[0].name)
+        assertEquals("Большая Никитская, 13, Москва", results[0].subtitle)
+        assertEquals(413, results[0].distanceMeters)
+        assertEquals(55.7565, results[0].lat, 1e-6)
+
+        assertEquals("улица Арбат, 24", results[1].name)
+        assertEquals("Москва, Центральный округ", results[1].subtitle)
+        assertEquals(1850, results[1].distanceMeters)
+    }
+
+    @Test
+    fun parseReverseGeocodeJson_returnsRussianStreetAndHouseOrFallback() {
+        val streetJson = """
+            {
+              "addresses": [
+                {
+                  "address": {
+                    "streetName": "Тверская улица",
+                    "streetNumber": "12",
+                    "municipality": "Москва",
+                    "freeformAddress": "Тверская улица, 12, Москва, Россия"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("Тверская улица, 12", client.parseReverseGeocodeJson(streetJson))
+
+        val freeformJson = """
+            {
+              "addresses": [
+                {
+                  "address": {
+                    "freeformAddress": "Красная площадь, Москва, Россия"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("Красная площадь, Москва", client.parseReverseGeocodeJson(freeformJson))
+
+        assertNull(client.parseReverseGeocodeJson("""{"addresses":[]}"""))
+    }
+
+    @Test
+    fun mapTomTomManeuver_mapsKeyCodesToRussianLabels() {
+        assertEquals(ManeuverType.SHARP_LEFT to "Резко налево", client.mapTomTomManeuver("SHARP_LEFT", null))
+        assertEquals(ManeuverType.SLIGHT_RIGHT to "Держитесь правее", client.mapTomTomManeuver("KEEP_RIGHT", null))
+        assertEquals(ManeuverType.UTURN to "Разворот", client.mapTomTomManeuver("MAKE_UTURN", null))
+        assertEquals(ManeuverType.ROUNDABOUT to "Круговое движение", client.mapTomTomManeuver("ROUNDABOUT_LEFT", null))
+        assertNotNull(client.mapTomTomManeuver("ARRIVE_RIGHT", null))
+        assertEquals(ManeuverType.ARRIVE to "Прибытие", client.mapTomTomManeuver("ARRIVE_RIGHT", null))
+    }
+}

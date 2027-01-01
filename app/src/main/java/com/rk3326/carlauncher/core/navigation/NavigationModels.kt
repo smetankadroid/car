@@ -39,7 +39,15 @@ data class NavigationRoute(
     val steps: List<RouteStep>,
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
+    val trafficDelaySeconds: Int = 0,
 )
+
+sealed interface TomTomKeyState {
+    data object NotConfigured : TomTomKeyState
+    data object Checking : TomTomKeyState
+    data object Valid : TomTomKeyState
+    data class Invalid(val message: String) : TomTomKeyState
+}
 
 data class RoutePreviewState(
     val destinationName: String,

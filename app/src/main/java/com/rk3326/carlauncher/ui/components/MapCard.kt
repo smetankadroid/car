@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.RoundaboutRight
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Straight
+import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.TurnLeft
 import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material.icons.rounded.TurnSlightLeft
@@ -110,6 +111,9 @@ fun MapCard(
     isVoiceMuted: Boolean,
     navCameraPulse: Int,
     overviewPulse: Int,
+    recenterPulse: Int,
+    tomtomApiKey: String,
+    trafficEnabled: Boolean,
     mapStyle: MapStylePref,
     onRequestLocationPermission: () -> Unit,
     onMapTap: (Double, Double) -> Unit,
@@ -119,6 +123,7 @@ fun MapCard(
     onCancelNavigation: () -> Unit,
     onToggleVoiceMute: () -> Unit,
     onRequestOverview: () -> Unit,
+    onToggleTraffic: () -> Unit,
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,6 +161,10 @@ fun MapCard(
 
     LaunchedEffect(mapStyle) {
         mapController.setMapStyle(mapStyle)
+    }
+
+    LaunchedEffect(tomtomApiKey, trafficEnabled) {
+        mapController.setTrafficOverlay(tomtomApiKey, trafficEnabled)
     }
 
     LaunchedEffect(effectiveCarLocation) {
@@ -214,6 +223,12 @@ fun MapCard(
         }
     }
 
+    LaunchedEffect(recenterPulse) {
+        if (recenterPulse > 0) {
+            mapController.recenter()
+        }
+    }
+
     LaunchedEffect(overviewPulse) {
         if (overviewPulse > 0) {
             val active = activeNavigation
@@ -229,6 +244,15 @@ fun MapCard(
 
     DisposableEffect(lifecycleOwner, mapController) {
         val mapView = mapController.mapView
+        // Sync immediately when attached mid-lifecycle (fixes blank map before next resume)
+        val currentState = lifecycleOwner.lifecycle.currentState
+        if (currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            mapView.onStart()
+        }
+        if (currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            mapView.onResume()
+        }
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
@@ -242,6 +266,7 @@ fun MapCard(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
         }
@@ -435,7 +460,7 @@ fun MapCard(
             }
         }
 
-        // Right-bottom crisp map controls: +, -, follow mode, recenter
+        // Right-bottom crisp map controls: traffic (TomTom), +, -, follow mode, recenter
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -443,6 +468,14 @@ fun MapCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            if (tomtomApiKey.isNotBlank()) {
+                MapControlButton(
+                    icon = Icons.Rounded.Traffic,
+                    contentDescription = "Пробки",
+                    tint = if (trafficEnabled) CarColors.SuccessGreen else CarColors.TextMuted,
+                    onClick = onToggleTraffic,
+                )
+            }
             MapControlButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "Приблизить",
@@ -749,12 +782,28 @@ private fun RouteOptionChip(
                 maxLines = 1,
             )
         }
-        Text(
-            text = label,
-            color = if (selected) trackColors.accent else CarColors.TextMuted,
-            fontSize = 11.sp,
-            maxLines = 1,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                color = if (selected) trackColors.accent else CarColors.TextMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            if (route.trafficDelaySeconds >= 60) {
+                val delayMin = route.trafficDelaySeconds / 60
+                val delayColor = if (delayMin >= 10) CarColors.OverspeedRed else CarColors.WarningAmber
+                Text(
+                    text = "+$delayMin мин пробки",
+                    color = delayColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -783,14 +832,34 @@ private fun ActiveTripBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "$etaMin мин",
-                color = trackColors.accent,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "$etaMin мин",
+                    color = trackColors.accent,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+                if (nav.route.trafficDelaySeconds >= 60) {
+                    val delayMin = nav.route.trafficDelaySeconds / 60
+                    val delayColor = if (delayMin >= 10) CarColors.OverspeedRed else CarColors.WarningAmber
+                    Text(
+                        text = "+$delayMin мин пробки",
+                        color = delayColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(delayColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Text(
                 text = "${formatDistance(nav.remainingDistanceMeters)} • $etaClock",
                 color = CarColors.TextSecondary,

@@ -41,20 +41,25 @@ import com.rk3326.carlauncher.ui.components.MapCard
 import com.rk3326.carlauncher.ui.overlays.AppsSheet
 import com.rk3326.carlauncher.ui.overlays.BrightnessPopup
 import com.rk3326.carlauncher.ui.overlays.LibrarySheet
+import com.rk3326.carlauncher.ui.overlays.OnboardingWizard
 import com.rk3326.carlauncher.ui.overlays.PlaceSearchSheet
 import com.rk3326.carlauncher.ui.overlays.SettingsDialog
+import com.rk3326.carlauncher.ui.overlays.TOMTOM_DEV_PORTAL_URL
 import com.rk3326.carlauncher.ui.theme.CarColors
 
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
     onRequestLocationPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onPickSpeedcamFile: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
+    val tomtomKeyState by viewModel.tomtomKeyState.collectAsStateWithLifecycle()
     val brightnessLevel by viewModel.brightnessLevel.collectAsStateWithLifecycle()
     val dimOverlayAlpha by viewModel.dimOverlayAlpha.collectAsStateWithLifecycle()
     val mcuDimEnabled by viewModel.mcuDimEnabled.collectAsStateWithLifecycle()
@@ -78,6 +83,7 @@ fun HomeScreen(
     val isVoiceMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
     val navCameraPulse by viewModel.navCameraPulse.collectAsStateWithLifecycle()
     val overviewPulse by viewModel.overviewPulse.collectAsStateWithLifecycle()
+    val recenterPulse by viewModel.recenterPulse.collectAsStateWithLifecycle()
     val placeResults by viewModel.placeResults.collectAsStateWithLifecycle()
     val recentDestinations by viewModel.recentDestinations.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
@@ -92,6 +98,9 @@ fun HomeScreen(
     val hasLocationPermission = remember(permTick) {
         PermissionHelper.hasLocationPermission(context)
     }
+    val hasNotificationPermission = remember(permTick) {
+        PermissionHelper.hasNotificationPermission(context)
+    }
     val hasWriteSettings = remember(permTick) {
         PermissionHelper.hasWriteSettingsPermission(context)
     }
@@ -104,8 +113,11 @@ fun HomeScreen(
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showPlaceSearch by remember { mutableStateOf(false) }
+    var forceShowOnboarding by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showBrightness || showApps || showLibrary || showSettings || showPlaceSearch) {
+    val showOnboarding = isSettingsLoaded && (!settings.onboardingCompleted || forceShowOnboarding)
+
+    BackHandler(enabled = !showOnboarding && (showBrightness || showApps || showLibrary || showSettings || showPlaceSearch)) {
         when {
             showSettings -> showSettings = false
             showPlaceSearch -> showPlaceSearch = false
@@ -161,6 +173,9 @@ fun HomeScreen(
                 isVoiceMuted = isVoiceMuted,
                 navCameraPulse = navCameraPulse,
                 overviewPulse = overviewPulse,
+                recenterPulse = recenterPulse,
+                tomtomApiKey = settings.tomtomApiKey,
+                trafficEnabled = settings.trafficLayerEnabled,
                 mapStyle = settings.mapStyle,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
@@ -170,6 +185,7 @@ fun HomeScreen(
                 onCancelNavigation = { viewModel.cancelNavigation() },
                 onToggleVoiceMute = { viewModel.toggleVoiceMute() },
                 onRequestOverview = { viewModel.requestRouteOverview() },
+                onToggleTraffic = { viewModel.toggleTrafficLayer() },
                 onOpenSearch = { showPlaceSearch = true },
                 modifier = Modifier
                     .weight(mapWeight)
@@ -262,13 +278,23 @@ fun HomeScreen(
             SettingsDialog(
                 settings = settings,
                 authState = authState,
+                tomtomKeyState = tomtomKeyState,
                 speedcamInfo = speedcamInfo,
                 showBackButton = settings.fullscreenImmersive,
                 hasLocationPermission = hasLocationPermission,
+                hasNotificationPermission = hasNotificationPermission,
                 hasWriteSettings = hasWriteSettings,
                 isDefaultHome = isDefaultHome,
                 onSaveToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
                 onLogoutYandex = { viewModel.setYandexToken("") },
+                onSaveAndVerifyTomTomKey = { key -> viewModel.saveAndVerifyTomTomKey(key) },
+                onClearTomTomKey = { viewModel.clearTomTomKey() },
+                onToggleTrafficLayer = { enabled -> viewModel.setTrafficLayerEnabled(enabled) },
+                onOpenTomTomPortal = { PermissionHelper.openExternalUrl(context, TOMTOM_DEV_PORTAL_URL) },
+                onReopenOnboarding = {
+                    showSettings = false
+                    forceShowOnboarding = true
+                },
                 onPickSpeedcamFile = onPickSpeedcamFile,
                 onResetSpeedcamDemo = { viewModel.resetSpeedcamToDemo() },
                 onTestSpeedcamAlert = {
@@ -282,9 +308,34 @@ fun HomeScreen(
                 onToggleMcuDim = { viewModel.setMcuDimEnabled(it, activity?.window) },
                 onChangeMapStyle = { viewModel.setMapStyle(it) },
                 onRequestLocationPermission = onRequestLocationPermission,
+                onRequestNotificationPermission = onRequestNotificationPermission,
                 onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
                 onOpenHomeSettings = { PermissionHelper.openHomeLauncherSettings(context) },
                 onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showOnboarding) {
+            OnboardingWizard(
+                initialTomTomKey = settings.tomtomApiKey,
+                tomtomKeyState = tomtomKeyState,
+                initialYandexToken = settings.yandexToken,
+                yandexAuthState = authState,
+                hasLocationPermission = hasLocationPermission,
+                hasNotificationPermission = hasNotificationPermission,
+                hasWriteSettings = hasWriteSettings,
+                isDefaultHome = isDefaultHome,
+                onRequestLocationPermission = onRequestLocationPermission,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
+                onOpenHomeSettings = { PermissionHelper.openHomeLauncherSettings(context) },
+                onOpenTomTomPortal = { PermissionHelper.openExternalUrl(context, TOMTOM_DEV_PORTAL_URL) },
+                onSaveAndVerifyTomTomKey = { key -> viewModel.saveAndVerifyTomTomKey(key) },
+                onSaveAndVerifyYandexToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
+                onComplete = {
+                    forceShowOnboarding = false
+                    viewModel.completeOnboarding()
+                },
             )
         }
 

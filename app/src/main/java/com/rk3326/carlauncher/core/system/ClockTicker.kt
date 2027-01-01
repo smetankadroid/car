@@ -61,6 +61,10 @@ class ClockTicker(context: Context) {
         registered = false
     }
 
+    fun refreshNow() {
+        _state.value = currentSnapshot()
+    }
+
     private fun currentSnapshot(): ClockState {
         val now = Date()
         return ClockState(

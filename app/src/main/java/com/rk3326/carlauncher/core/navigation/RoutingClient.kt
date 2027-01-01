@@ -296,8 +296,11 @@ private val POI_CATEGORIES: List<Pair<PoiCategorySpec, Set<String>>> = listOf(
 )
 
 /**
- * Zero-API-key routing (Valhalla primary with alternates + OSRM fallback) and strict local-first
- * Russian geocoding (Nominatim + Photon only, no VK).
+ * Unified routing & geocoding client:
+ * - When a TomTom API key is set: uses TomTom Routing (traffic + alternatives), Fuzzy Search,
+ *   and Reverse Geocode first, transparently falling back to free open providers on error.
+ * - Without a key: uses Valhalla (primary with alternates) + OSRM fallback + local-first
+ *   Nominatim/Photon search (zero VK, zero hardcoded secrets).
  */
 class RoutingClient(
     private val httpClient: OkHttpClient,
@@ -308,6 +311,17 @@ class RoutingClient(
         encodeDefaults = true
     },
 ) {
+    private val tomTomClient = TomTomClient(httpClient, json)
+
+    @Volatile
+    private var tomTomApiKey: String = ""
+
+    fun setTomTomApiKey(key: String) {
+        tomTomApiKey = key.trim()
+    }
+
+    suspend fun validateTomTomKey(key: String): Result<Unit> = tomTomClient.validateApiKey(key)
+
     suspend fun fetchDrivingRoute(
         fromLat: Double,
         fromLon: Double,
@@ -331,6 +345,22 @@ class RoutingClient(
         destinationName: String,
         headingDeg: Float? = null,
     ): Result<List<NavigationRoute>> = withContext(Dispatchers.IO) {
+        val ttKey = tomTomApiKey
+        if (ttKey.isNotBlank()) {
+            val ttRoutes = tomTomClient.fetchDrivingRoutes(
+                apiKey = ttKey,
+                fromLat = fromLat,
+                fromLon = fromLon,
+                toLat = toLat,
+                toLon = toLon,
+                destinationName = destinationName,
+                headingDeg = headingDeg,
+            ).getOrNull()
+            if (!ttRoutes.isNullOrEmpty()) {
+                return@withContext Result.success(ttRoutes)
+            }
+        }
+
         val valhallaRoutes = runCatching {
             queryValhallaRoutes(fromLat, fromLon, toLat, toLon, destinationName, headingDeg)
         }.getOrNull()
@@ -522,6 +552,11 @@ class RoutingClient(
     }
 
     suspend fun reverseGeocode(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+        val ttKey = tomTomApiKey
+        if (ttKey.isNotBlank()) {
+            val ttAddr = tomTomClient.reverseGeocode(ttKey, lat, lon)
+            if (!ttAddr.isNullOrBlank()) return@withContext ttAddr
+        }
         runCatching {
             val url = "https://nominatim.openstreetmap.org/reverse".toHttpUrl().newBuilder()
                 .addQueryParameter("lat", String.format(Locale.US, "%.6f", lat))
@@ -555,8 +590,61 @@ class RoutingClient(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext Result.success(emptyList())
 
+        val category = matchRussianPoiCategory(trimmed)
+        val ttKey = tomTomApiKey
+        if (ttKey.isNotBlank()) {
+            val ttResults = runCatching {
+                if (category != null || boundedOnly) {
+                    val primary = tomTomClient.searchPlaces(ttKey, trimmed, biasLat, biasLon, radiusMeters = 25_000)
+                        .getOrDefault(emptyList())
+                    val rankedPrimary = rankAndDeduplicatePlaces(
+                        candidates = primary,
+                        biasLat = biasLat,
+                        biasLon = biasLon,
+                        maxDistanceMeters = MAX_LOCAL_POI_RADIUS_METERS,
+                    )
+                    if (rankedPrimary.size >= 3) {
+                        rankedPrimary.take(12)
+                    } else {
+                        val wider = tomTomClient.searchPlaces(ttKey, trimmed, biasLat, biasLon, radiusMeters = 60_000)
+                            .getOrDefault(emptyList())
+                        rankAndDeduplicatePlaces(
+                            candidates = primary + wider,
+                            biasLat = biasLat,
+                            biasLon = biasLon,
+                            maxDistanceMeters = MAX_LOCAL_POI_RADIUS_METERS,
+                        ).take(12)
+                    }
+                } else {
+                    val local = tomTomClient.searchPlaces(ttKey, trimmed, biasLat, biasLon, radiusMeters = 35_000)
+                        .getOrDefault(emptyList())
+                    val localRanked = rankAndDeduplicatePlaces(
+                        candidates = local,
+                        biasLat = biasLat,
+                        biasLon = biasLon,
+                        maxDistanceMeters = LOCAL_PRIORITY_RADIUS_METERS,
+                    )
+                    if (localRanked.size >= 3) {
+                        localRanked.take(12)
+                    } else {
+                        val global = tomTomClient.searchPlaces(ttKey, trimmed, biasLat, biasLon, radiusMeters = null)
+                            .getOrDefault(emptyList())
+                        rankAndDeduplicatePlaces(
+                            candidates = localRanked + global,
+                            biasLat = biasLat,
+                            biasLon = biasLon,
+                            maxDistanceMeters = null,
+                        ).take(12)
+                    }
+                }
+            }.getOrNull()
+
+            if (!ttResults.isNullOrEmpty()) {
+                return@withContext Result.success(ttResults)
+            }
+        }
+
         runCatching {
-            val category = matchRussianPoiCategory(trimmed)
             if (category != null || boundedOnly) {
                 // Strict local POI mode: never return results 3,000 km away
                 val primary = queryLocalCategoryOrBounded(

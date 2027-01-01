@@ -1,10 +1,5 @@
 package com.rk3326.carlauncher.ui.overlays
 
-import android.annotation.SuppressLint
-import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,7 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import com.rk3326.carlauncher.core.navigation.TomTomKeyState
 import com.rk3326.carlauncher.core.speedcam.SpeedcamDatasetInfo
 import com.rk3326.carlauncher.core.system.LauncherSettings
 import com.rk3326.carlauncher.core.system.MapStylePref
@@ -58,20 +54,24 @@ import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 
-private const val YANDEX_OAUTH_URL =
-    "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
-
 @Composable
 fun SettingsDialog(
     settings: LauncherSettings,
     authState: AuthState,
+    tomtomKeyState: TomTomKeyState,
     speedcamInfo: SpeedcamDatasetInfo,
     showBackButton: Boolean,
     hasLocationPermission: Boolean,
+    hasNotificationPermission: Boolean,
     hasWriteSettings: Boolean,
     isDefaultHome: Boolean,
     onSaveToken: (String) -> Unit,
     onLogoutYandex: () -> Unit,
+    onSaveAndVerifyTomTomKey: (String) -> Unit,
+    onClearTomTomKey: () -> Unit,
+    onToggleTrafficLayer: (Boolean) -> Unit,
+    onOpenTomTomPortal: () -> Unit,
+    onReopenOnboarding: () -> Unit,
     onPickSpeedcamFile: () -> Unit,
     onResetSpeedcamDemo: () -> Unit,
     onTestSpeedcamAlert: () -> Unit,
@@ -82,12 +82,14 @@ fun SettingsDialog(
     onToggleMcuDim: (Boolean) -> Unit,
     onChangeMapStyle: (MapStylePref) -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onOpenWriteSettings: () -> Unit,
     onOpenHomeSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val trackColors = LocalTrackColors.current
     var tokenInput by remember(settings.yandexToken) { mutableStateOf(settings.yandexToken) }
+    var tomtomInput by remember(settings.tomtomApiKey) { mutableStateOf(settings.tomtomApiKey) }
     var showOAuthWebView by remember { mutableStateOf(false) }
 
     Box(
@@ -162,7 +164,7 @@ fun SettingsDialog(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Left column: Yandex Music & Speedcams
+                // Left column: TomTom, Yandex Music & Speedcams
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -170,6 +172,75 @@ fun SettingsDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    SectionCard(title = "Навигация и пробки (TomTom API)") {
+                        TomTomStatusBadge(keyState = tomtomKeyState)
+                        OutlinedTextField(
+                            value = tomtomInput,
+                            onValueChange = { tomtomInput = it },
+                            label = { Text("TomTom API Key") },
+                            placeholder = { Text("Бесплатный ключ с developer.tomtom.com") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = trackColors.accent,
+                                unfocusedBorderColor = CarColors.SurfaceBorder,
+                                focusedTextColor = CarColors.TextPrimary,
+                                unfocusedTextColor = CarColors.TextPrimary,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onSaveAndVerifyTomTomKey(tomtomInput) },
+                                enabled = tomtomInput.isNotBlank() && tomtomKeyState !is TomTomKeyState.Checking,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Проверить")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenTomTomPortal,
+                                modifier = Modifier.height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Получить")
+                            }
+                        }
+                        if (settings.tomtomApiKey.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    tomtomInput = ""
+                                    onClearTomTomKey()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.OverspeedRed),
+                            ) {
+                                Text("Удалить ключ (перейти на Valhalla)")
+                            }
+                        }
+                        SwitchRow(
+                            title = "Слой пробок на карте",
+                            subtitle = "Цветные линии загруженности дорог поверх карты (при наличии ключа)",
+                            checked = settings.trafficLayerEnabled,
+                            onCheckedChange = onToggleTrafficLayer,
+                        )
+                    }
+
                     SectionCard(title = "Яндекс.Музыка (OAuth)") {
                         val statusText = when (authState) {
                             AuthState.DemoMode -> "Статус: Демо-режим (токен не задан)"
@@ -209,14 +280,18 @@ fun SettingsDialog(
                         ) {
                             Button(
                                 onClick = { onSaveToken(tokenInput) },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
                                 shape = RoundedCornerShape(14.dp),
                             ) {
                                 Text("Сохранить")
                             }
                             OutlinedButton(
                                 onClick = { showOAuthWebView = true },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
                                 shape = RoundedCornerShape(14.dp),
                             ) {
                                 Text("Вход (WebView)")
@@ -228,7 +303,9 @@ fun SettingsDialog(
                                     tokenInput = ""
                                     onLogoutYandex()
                                 },
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.OverspeedRed),
                             ) {
@@ -252,7 +329,9 @@ fun SettingsDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onPickSpeedcamFile,
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
                                 shape = RoundedCornerShape(14.dp),
                             ) {
                                 Text("Выбрать speedcam.txt")
@@ -268,7 +347,9 @@ fun SettingsDialog(
                         if (speedcamInfo.isUserImported) {
                             OutlinedButton(
                                 onClick = onResetSpeedcamDemo,
-                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp),
                                 shape = RoundedCornerShape(14.dp),
                             ) {
                                 Text("Сбросить к демо-базе")
@@ -373,6 +454,12 @@ fun SettingsDialog(
                             onClick = onRequestLocationPermission,
                         )
                         PermissionRow(
+                            title = "Уведомления (медиа и система)",
+                            granted = hasNotificationPermission,
+                            actionLabel = "Выдать",
+                            onClick = onRequestNotificationPermission,
+                        )
+                        PermissionRow(
                             title = "Системная яркость (WRITE_SETTINGS)",
                             granted = hasWriteSettings,
                             actionLabel = "Открыть",
@@ -384,6 +471,15 @@ fun SettingsDialog(
                             actionLabel = "Выбрать",
                             onClick = onOpenHomeSettings,
                         )
+                        OutlinedButton(
+                            onClick = onReopenOnboarding,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text("Запустить мастер настройки заново")
+                        }
                     }
                 }
             }
@@ -427,7 +523,11 @@ private fun SwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+        ) {
             Text(text = title, color = CarColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
                 Text(text = subtitle, color = CarColors.TextSecondary, fontSize = 12.sp)
@@ -469,91 +569,4 @@ private fun PermissionRow(
             Text(if (granted) "ОК" else actionLabel)
         }
     }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun YandexOAuthWebViewOverlay(
-    onTokenExtracted: (String) -> Unit,
-    onClose: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(28.dp))
-            .background(CarColors.SurfaceCard)
-            .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(28.dp)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Авторизация Яндекс.Музыки",
-                color = CarColors.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = CarColors.TextSecondary)
-            }
-        }
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    val cookieManager = CookieManager.getInstance()
-                    cookieManager.setAcceptCookie(true)
-                    cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                    var handled = false
-                    fun tryExtract(url: String?): Boolean {
-                        if (handled || url.isNullOrBlank()) return false
-                        val token = extractAccessToken(url) ?: return false
-                        handled = true
-                        onTokenExtracted(token)
-                        return true
-                    }
-
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            return tryExtract(request?.url?.toString())
-                        }
-
-                        override fun onPageStarted(
-                            view: WebView?,
-                            url: String?,
-                            favicon: android.graphics.Bitmap?,
-                        ) {
-                            tryExtract(url)
-                        }
-
-                        override fun onPageFinished(
-                            view: WebView?,
-                            url: String?,
-                        ) {
-                            tryExtract(url)
-                        }
-                    }
-                    loadUrl(YANDEX_OAUTH_URL)
-                }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
-    }
-}
-
-private fun extractAccessToken(url: String): String? {
-    val idx = url.indexOf("access_token=")
-    if (idx < 0) return null
-    val tail = url.substring(idx + "access_token=".length)
-    val token = tail.substringBefore('&').substringBefore('#').trim()
-    return token.takeIf { it.isNotEmpty() }
 }
