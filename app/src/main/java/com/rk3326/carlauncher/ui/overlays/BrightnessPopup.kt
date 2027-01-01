@@ -65,7 +65,7 @@ fun BrightnessPopup(
     ) {
         Column(
             modifier = Modifier
-                .padding(start = 180.dp, end = 24.dp)
+                .padding(start = 124.dp, end = 24.dp)
                 .widthIn(min = 380.dp, max = 500.dp)
                 .clip(RoundedCornerShape(28.dp))
                 .background(CarColors.SurfaceCard)

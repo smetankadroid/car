@@ -18,12 +18,13 @@ private val Context.carLauncherDataStore: DataStore<Preferences> by preferencesD
 
 enum class MapStylePref(val labelRu: String) {
     DARK_AUTO("Тёмная"),
+    DARK_RASTER("Тёмная растр"),
     DAY_OSM("Дневная OSM"),
 }
 
 data class LauncherSettings(
     val yandexToken: String = "",
-    val fullscreenImmersive: Boolean = false,
+    val fullscreenImmersive: Boolean = true,
     val speedcamOverspeedThresholdKmh: Int = 20,
     val speedcamSoundEnabled: Boolean = true,
     val importedSpeedcamName: String? = null,
@@ -57,7 +58,7 @@ class LauncherPreferences(private val context: Context) {
 
         LauncherSettings(
             yandexToken = prefs[Keys.YANDEX_TOKEN].orEmpty(),
-            fullscreenImmersive = prefs[Keys.FULLSCREEN] ?: false,
+            fullscreenImmersive = prefs[Keys.FULLSCREEN] ?: true,
             speedcamOverspeedThresholdKmh = prefs[Keys.OVERSPEED_THRESHOLD] ?: 20,
             speedcamSoundEnabled = prefs[Keys.SPEEDCAM_SOUND] ?: true,
             importedSpeedcamName = prefs[Keys.SPEEDCAM_FILE_NAME],

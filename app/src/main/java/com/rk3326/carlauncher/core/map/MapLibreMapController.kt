@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.util.LruCache
 import com.rk3326.carlauncher.core.speedcam.Speedcam
 import com.rk3326.carlauncher.core.system.MapStylePref
+import okhttp3.OkHttpClient
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -18,6 +19,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.module.http.HttpRequestUtil
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -26,12 +28,15 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import java.util.concurrent.TimeUnit
 
 /**
  * Low-overhead 2D MapLibre Native implementation optimized for RK3326 / Mali-G31:
  * - Strictly `SurfaceView` (`textureMode(false)`).
  * - Strictly 2D (`tilt = 0`, tilt gestures disabled, pitch clamped to `0.0`).
- * - Inline raster tile styles (CartoDB Dark Matter / OpenStreetMap) — zero API key, automatic disk cache.
+ * - Default: OpenFreeMap Dark 2D vector style (zero API key, zero 3D extrusions, upright Cyrillic labels).
+ * - Automatic fallback to ArcGIS Dark Gray Canvas raster if the remote style fails to load.
+ * - Optional OSM Day raster style.
  * - Pooled GeoJsonSource markers for the car puck and nearby speedcams (max 25 within 2 km).
  */
 class MapLibreMapController(
@@ -43,6 +48,7 @@ class MapLibreMapController(
     private var map: MapLibreMap? = null
     private var currentStylePref: MapStylePref = initialStyle
     private var styleLoaded: Boolean = false
+    private var didFallbackToRaster: Boolean = false
 
     private var lastCarLocation: CarLocation? = null
     private var lastSpeedcams: List<Speedcam> = emptyList()
@@ -57,6 +63,7 @@ class MapLibreMapController(
 
     val mapView: MapView = run {
         MapLibre.getInstance(context.applicationContext)
+        ensureHttpClientConfigured()
         val options = MapLibreMapOptions.createFromAttributes(context)
             .textureMode(false) // CRITICAL: SurfaceView, NOT TextureView
             .compassEnabled(false)
@@ -75,6 +82,13 @@ class MapLibreMapController(
     }
 
     init {
+        mapView.addOnDidFailLoadingMapListener {
+            if (currentStylePref == MapStylePref.DARK_AUTO && !styleLoaded && !didFallbackToRaster) {
+                didFallbackToRaster = true
+                applyStyle(MapStylePref.DARK_RASTER)
+            }
+        }
+
         mapView.getMapAsync { libreMap ->
             map = libreMap
             libreMap.setMinPitchPreference(0.0)
@@ -194,17 +208,19 @@ class MapLibreMapController(
     override fun setMapStyle(style: MapStylePref) {
         if (currentStylePref == style && styleLoaded) return
         currentStylePref = style
+        didFallbackToRaster = false
         applyStyle(style)
     }
 
     private fun applyStyle(stylePref: MapStylePref) {
         val libreMap = map ?: return
         styleLoaded = false
-        val jsonStyle = when (stylePref) {
-            MapStylePref.DARK_AUTO -> DARK_RASTER_STYLE_JSON
-            MapStylePref.DAY_OSM -> DAY_OSM_STYLE_JSON
+        val styleBuilder = when (stylePref) {
+            MapStylePref.DARK_AUTO -> Style.Builder().fromUri(OPENFREEMAP_DARK_STYLE_URL)
+            MapStylePref.DARK_RASTER -> Style.Builder().fromJson(DARK_RASTER_STYLE_JSON)
+            MapStylePref.DAY_OSM -> Style.Builder().fromJson(DAY_OSM_STYLE_JSON)
         }
-        libreMap.setStyle(Style.Builder().fromJson(jsonStyle)) { style ->
+        libreMap.setStyle(styleBuilder) { style ->
             style.addImage(CAR_ICON_ID, createCarPuckBitmap())
             ensureSpeedSignImage(style, 0)
             ensureSpeedSignImage(style, 40)
@@ -257,7 +273,7 @@ class MapLibreMapController(
         val canvas = Canvas(bmp)
 
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(65, 86, 204, 242)
+            color = Color.argb(70, 86, 204, 242)
             style = Paint.Style.FILL
         }
         canvas.drawCircle(32f, 32f, 28f, haloPaint)
@@ -321,33 +337,70 @@ class MapLibreMapController(
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.1 (Android; MapLibre)"
+        private const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 
+        @Volatile
+        private var httpClientConfigured = false
+
+        private fun ensureHttpClientConfigured() {
+            if (httpClientConfigured) return
+            synchronized(this) {
+                if (httpClientConfigured) return
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .addInterceptor { chain ->
+                        val req = chain.request().newBuilder()
+                            .header("User-Agent", MAP_USER_AGENT)
+                            .build()
+                        chain.proceed(req)
+                    }
+                    .build()
+                HttpRequestUtil.setOkHttpClient(client)
+                httpClientConfigured = true
+            }
+        }
+
+        // ArcGIS Dark Gray Canvas uses {z}/{y}/{x} tile ordering (no API key required)
         private const val DARK_RASTER_STYLE_JSON = """
             {
               "version": 8,
-              "name": "Dark Auto Raster",
+              "name": "Dark Gray Canvas Raster",
               "sources": {
-                "carto-dark": {
+                "arcgis-dark-base": {
                   "type": "raster",
                   "tiles": [
-                    "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-                    "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-                    "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png"
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
                   ],
                   "tileSize": 256,
-                  "maxzoom": 19
+                  "maxzoom": 16
+                },
+                "arcgis-dark-ref": {
+                  "type": "raster",
+                  "tiles": [
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
+                  ],
+                  "tileSize": 256,
+                  "maxzoom": 16
                 }
               },
               "layers": [
                 {
                   "id": "bg",
                   "type": "background",
-                  "paint": { "background-color": "#0F141C" }
+                  "paint": { "background-color": "#0C1018" }
                 },
                 {
-                  "id": "carto-dark-layer",
+                  "id": "arcgis-dark-base-layer",
                   "type": "raster",
-                  "source": "carto-dark",
+                  "source": "arcgis-dark-base",
+                  "paint": { "raster-fade-duration": 150 }
+                },
+                {
+                  "id": "arcgis-dark-ref-layer",
+                  "type": "raster",
+                  "source": "arcgis-dark-ref",
                   "paint": { "raster-fade-duration": 150 }
                 }
               ]

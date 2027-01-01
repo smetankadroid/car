@@ -40,10 +40,10 @@ data class TrackDynamicColors(
 val LocalTrackColors = compositionLocalOf { TrackDynamicColors() }
 
 object CarColors {
-    val RootBackground = Color(0xFF0B0E14)
-    val SurfaceCard = Color(0xFF131822)
-    val SurfaceCardAlt = Color(0xFF1B2230)
-    val SurfaceBorder = Color(0xFF283244)
+    val RootBackground = Color(0xFF07090E)
+    val SurfaceCard = Color(0xFF10141D)
+    val SurfaceCardAlt = Color(0xFF181F2D)
+    val SurfaceBorder = Color(0x1EFFFFFF)
     val TextPrimary = Color(0xFFF2F5FA)
     val TextSecondary = Color(0xFFA2AEC2)
     val TextMuted = Color(0xFF66738A)
@@ -91,10 +91,10 @@ object PaletteColorExtractor {
         val bgHsl = FloatArray(3)
         ColorUtils.colorToHSL(baseArgb, bgHsl)
         bgHsl[1] = bgHsl[1].coerceIn(0.22f, 0.48f)
-        bgHsl[2] = 0.12f
+        bgHsl[2] = 0.10f
         val musicBgArgb = ColorUtils.HSLToColor(bgHsl)
 
-        bgHsl[2] = 0.19f
+        bgHsl[2] = 0.17f
         val musicElevatedArgb = ColorUtils.HSLToColor(bgHsl)
 
         val secHsl = FloatArray(3)

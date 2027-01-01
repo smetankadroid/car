@@ -61,9 +61,9 @@ import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 
 /**
- * Left main card (~60% of content width):
+ * Center-left main card (~54.2% width):
  * Strictly 2D MapLibre SurfaceView with lightweight corner masks (zero blur/RenderEffect),
- * large speed badge, expressive Russian road-sign speedcam banner, and crisp map controls.
+ * large speed badge, expressive Russian road-sign speedcam banner, and crisp 52dp map controls.
  */
 @Composable
 fun MapCard(
@@ -74,7 +74,6 @@ fun MapCard(
     activeAlert: ActiveSpeedcamAlert?,
     mapStyle: MapStylePref,
     onRequestLocationPermission: () -> Unit,
-    onToggleDemoGps: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -145,7 +144,7 @@ fun MapCard(
 
         // Speed badge (top-left)
         val isOverspeed = activeAlert?.isOverspeed == true
-        val speedBg = if (isOverspeed) CarColors.OverspeedContainer else Color(0xE8111722)
+        val speedBg = if (isOverspeed) CarColors.OverspeedContainer else Color(0xEB0D1119)
         val speedBorder = if (isOverspeed) CarColors.OverspeedRed else CarColors.SurfaceBorder
         val speedTextColor = if (isOverspeed) Color(0xFFFFB4B4) else CarColors.TextPrimary
 
@@ -153,16 +152,16 @@ fun MapCard(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(16.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(speedBg)
-                .border(2.dp, speedBorder, RoundedCornerShape(22.dp))
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .border(2.dp, speedBorder, RoundedCornerShape(24.dp))
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 text = carLocation.speedKmh.toString(),
                 color = speedTextColor,
-                fontSize = 38.sp,
+                fontSize = 46.sp,
                 fontWeight = FontWeight.ExtraBold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
@@ -170,13 +169,13 @@ fun MapCard(
             Text(
                 text = "км/ч",
                 color = if (isOverspeed) CarColors.OverspeedRed else CarColors.TextSecondary,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
         }
 
-        // Expressive Russian speedcam road-sign alert banner (top-center / top-end)
+        // Expressive Russian speedcam road-sign alert banner (top-end)
         AnimatedVisibility(
             visible = activeAlert != null,
             enter = fadeIn(),
@@ -190,24 +189,30 @@ fun MapCard(
             }
         }
 
-        // GPS / Demo chip (bottom-left)
+        // GPS status chip (bottom-left) — taps request permission if missing
         val chipText = when {
             carLocation.isDemo -> "ДЕМО GPS"
             !hasLocationPermission -> "Нет GPS-доступа"
-            !hasGpsFix -> "Поиск спутников…"
+            !hasGpsFix -> "Поиск GPS…"
             else -> "GPS • ${carLocation.accuracyMeters.toInt()} м"
         }
+        val chipModifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xEB0D1119))
+            .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(16.dp))
+            .then(
+                if (!hasLocationPermission) {
+                    Modifier.clickable(onClick = onRequestLocationPermission)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+
         Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(16.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xE0111722))
-                .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(16.dp))
-                .clickable {
-                    if (!hasLocationPermission) onRequestLocationPermission() else onToggleDemoGps()
-                }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = chipModifier,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -224,12 +229,12 @@ fun MapCard(
             Text(
                 text = chipText,
                 color = CarColors.TextPrimary,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
 
-        // Right-bottom crisp non-blurred map controls: +, -, follow mode, recenter
+        // Right-bottom crisp non-blurred map controls: +, -, follow mode, recenter (52dp)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -265,40 +270,40 @@ fun MapCard(
 
 @Composable
 private fun SpeedcamAlertBanner(alert: ActiveSpeedcamAlert) {
-    val bgColor = if (alert.isOverspeed) Color(0xF0521216) else Color(0xEE131A26)
+    val bgColor = if (alert.isOverspeed) Color(0xF2521216) else Color(0xF00D1119)
     val borderColor = if (alert.isOverspeed) CarColors.OverspeedRed else CarColors.WarningAmber
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(bgColor)
-            .border(2.dp, borderColor, RoundedCornerShape(24.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .border(2.dp, borderColor, RoundedCornerShape(26.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Russian speed limit sign
+        // Russian speed limit sign (64dp)
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(64.dp)
                 .clip(CircleShape)
                 .background(Color.White)
-                .border(6.dp, Color(0xFFE53935), CircleShape),
+                .border(7.dp, Color(0xFFE53935), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = if (alert.camera.speedLimitKmh > 0) alert.camera.speedLimitKmh.toString() else "!",
                 color = Color(0xFF141418),
-                fontSize = if (alert.camera.speedLimitKmh >= 100) 17.sp else 21.sp,
+                fontSize = if (alert.camera.speedLimitKmh >= 100) 19.sp else 24.sp,
                 fontWeight = FontWeight.Black,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
         Column {
             Text(
                 text = "${alert.distanceMeters} м",
                 color = if (alert.isOverspeed) Color(0xFFFFCCCC) else CarColors.TextPrimary,
-                fontSize = 24.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
@@ -309,7 +314,7 @@ private fun SpeedcamAlertBanner(alert: ActiveSpeedcamAlert) {
                     alert.camera.type.labelRu
                 },
                 color = if (alert.isOverspeed) CarColors.OverspeedRed else CarColors.TextSecondary,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -326,9 +331,9 @@ private fun MapControlButton(
 ) {
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(52.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xE8131A26))
+            .background(Color(0xEB0D1119))
             .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -337,7 +342,7 @@ private fun MapControlButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(26.dp),
         )
     }
 }

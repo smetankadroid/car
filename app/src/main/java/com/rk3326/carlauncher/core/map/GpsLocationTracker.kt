@@ -38,7 +38,7 @@ class GpsLocationTracker(
             longitude = 37.6173,
             speedKmh = 0,
             bearingDeg = 322f,
-            isDemo = true,
+            isDemo = false,
         ),
     )
     val location: StateFlow<CarLocation> = _location.asStateFlow()

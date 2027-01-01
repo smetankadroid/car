@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,8 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,9 +67,9 @@ import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 import java.util.Locale
 
 /**
- * Right main card (~40% of content width):
- * Karaoke (synchronized LRC) is ENABLED by default and fills ~72% of the card height.
- * Dynamic accent & background colors smoothly follow the current track's album palette.
+ * Right main card (~39% of screen width):
+ * Karaoke (synchronized LRC) is ENABLED by default with large, high-contrast automotive typography.
+ * Dynamic accent & gradient background follow the current track's album palette.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -82,71 +86,88 @@ fun KaraokeMusicCard(
     modifier: Modifier = Modifier,
 ) {
     val trackColors = LocalTrackColors.current
+    val density = LocalDensity.current
+    val waveStroke = remember(density) {
+        with(density) {
+            Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
+        }
+    }
+    val cardGradient = remember(trackColors.musicCardElevated, trackColors.musicCardBg) {
+        Brush.verticalGradient(
+            listOf(
+                trackColors.musicCardElevated.copy(alpha = 0.55f),
+                trackColors.musicCardBg,
+            ),
+        )
+    }
 
     Column(
         modifier = modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(28.dp))
-            .background(trackColors.musicCardBg)
-            .border(1.dp, trackColors.accent.copy(alpha = 0.25f), RoundedCornerShape(28.dp))
+            .background(cardGradient)
+            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(28.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        // Top compact header (~15%): mini cover + track title/artist + library tap + karaoke toggle
+        // Top header: large cover, bold 22sp title, 16sp artist, squircle toggles
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(trackColors.musicCardElevated.copy(alpha = 0.72f))
+                .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(20.dp))
                 .clickable(onClick = onOpenLibrary)
-                .padding(8.dp),
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TrackCoverArt(
                 track = track,
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(12.dp)),
+                    .size(62.dp)
+                    .clip(RoundedCornerShape(16.dp)),
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track?.title ?: "Нет трека",
                     color = CarColors.TextPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = track?.artist ?: "Откройте библиотеку",
                         color = CarColors.TextSecondary,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (isDemoMode) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "ДЕМО",
                             color = trackColors.onAccent,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(trackColors.accent)
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (karaokeEnabled) trackColors.accent.copy(alpha = 0.22f) else Color.Transparent)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (karaokeEnabled) trackColors.accent.copy(alpha = 0.22f) else Color(0x14FFFFFF))
                     .clickable(onClick = onToggleKaraoke),
                 contentAlignment = Alignment.Center,
             ) {
@@ -157,10 +178,12 @@ fun KaraokeMusicCard(
                     modifier = Modifier.size(24.dp),
                 )
             }
+            Spacer(modifier = Modifier.width(6.dp))
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x14FFFFFF))
                     .clickable(onClick = onOpenLibrary),
                 contentAlignment = Alignment.Center,
             ) {
@@ -173,9 +196,9 @@ fun KaraokeMusicCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Center karaoke area (~72% height) — smoothly falls back to enlarged cover art when lyrics absent
+        // Center karaoke area (~70% height) with soft top/bottom fade edges
         val showLyrics = karaokeEnabled && lyricsDoc.lines.isNotEmpty()
         Crossfade(
             targetState = showLyrics,
@@ -188,6 +211,7 @@ fun KaraokeMusicCard(
             if (displayLyrics) {
                 SyncedLyricsView(
                     lyricsDoc = lyricsDoc,
+                    fadeColor = trackColors.musicCardBg,
                     positionMsProvider = { playbackState.positionMs },
                     onLineTap = onSeek,
                 )
@@ -205,7 +229,7 @@ fun KaraokeMusicCard(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Bottom wavy seek bar + tabular timers (~13%)
+        // Bottom thicker wavy seek bar + large tabular timers
         val durationMs = playbackState.durationMs.coerceAtLeast(1L)
         val fraction = (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
@@ -213,7 +237,7 @@ fun KaraokeMusicCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(48.dp)
                     .pointerInput(durationMs) {
                         detectTapGestures { offset ->
                             val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -231,9 +255,13 @@ fun KaraokeMusicCard(
             ) {
                 LinearWavyProgressIndicator(
                     progress = { fraction },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp),
                     color = trackColors.accent,
                     trackColor = trackColors.musicCardElevated,
+                    stroke = waveStroke,
+                    trackStroke = waveStroke,
                     amplitude = { if (playbackState.isPlaying) 1f else 0f },
                     waveSpeed = if (playbackState.isPlaying) {
                         WavyProgressIndicatorDefaults.LinearDeterminateWavelength
@@ -253,15 +281,15 @@ fun KaraokeMusicCard(
                 Text(
                     text = formatTimeMs(playbackState.positionMs),
                     color = CarColors.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 if (!playbackState.errorMessage.isNullOrBlank()) {
                     Text(
                         text = playbackState.errorMessage,
                         color = CarColors.OverspeedRed,
-                        fontSize = 11.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -276,16 +304,16 @@ fun KaraokeMusicCard(
                             "demo" -> "Демо LRC"
                             else -> "LRC"
                         },
-                        color = trackColors.accent.copy(alpha = 0.72f),
-                        fontSize = 11.sp,
+                        color = trackColors.accent.copy(alpha = 0.8f),
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Text(
                     text = formatTimeMs(playbackState.durationMs),
                     color = CarColors.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
@@ -296,6 +324,7 @@ fun KaraokeMusicCard(
 @Composable
 private fun SyncedLyricsView(
     lyricsDoc: LrcDocument,
+    fadeColor: Color,
     positionMsProvider: () -> Long,
     onLineTap: (Long) -> Unit,
 ) {
@@ -309,54 +338,109 @@ private fun SyncedLyricsView(
         }
     }
 
-    LaunchedEffect(activeIndex, lyricsDoc.lines.size) {
-        if (lyricsDoc.isSynced && activeIndex >= 0 && activeIndex < lyricsDoc.lines.size) {
-            listState.animateScrollToItem(index = activeIndex, scrollOffset = -110)
-        }
-    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val scrollOffsetPx = -(constraints.maxHeight / 3)
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 72.dp, horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        itemsIndexed(
-            items = lyricsDoc.lines,
-            key = { index, line -> "$index-${line.timeMs}" },
-        ) { index, line ->
-            val isActive = lyricsDoc.isSynced && index == activeIndex
-            val isPast = lyricsDoc.isSynced && activeIndex >= 0 && index < activeIndex
-
-            val textColor = when {
-                isActive -> CarColors.TextPrimary
-                isPast -> CarColors.TextMuted.copy(alpha = 0.65f)
-                else -> CarColors.TextSecondary.copy(alpha = 0.78f)
+        LaunchedEffect(activeIndex, lyricsDoc.lines.size, scrollOffsetPx) {
+            if (lyricsDoc.isSynced && activeIndex >= 0 && activeIndex < lyricsDoc.lines.size) {
+                listState.animateScrollToItem(index = activeIndex, scrollOffset = scrollOffsetPx)
             }
-            val fontSize = if (isActive) 24.sp else 17.sp
-            val lineHeight = if (isActive) 30.sp else 22.sp
-            val fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium
+        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isActive) trackColors.accent.copy(alpha = 0.14f) else Color.Transparent)
-                    .clickable {
-                        if (lyricsDoc.isSynced) onLineTap(line.timeMs)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 64.dp, horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            itemsIndexed(
+                items = lyricsDoc.lines,
+                key = { index, line -> "$index-${line.timeMs}" },
+            ) { index, line ->
+                val isActive = lyricsDoc.isSynced && index == activeIndex
+                val isPast = lyricsDoc.isSynced && activeIndex >= 0 && index < activeIndex
+
+                val textColor = when {
+                    isActive -> Color.White
+                    isPast -> Color(0x5CA2AEC2)
+                    else -> Color(0xBDE6EDF8)
+                }
+                val fontSize = when {
+                    isActive -> 30.sp
+                    isPast -> 20.sp
+                    else -> 22.sp
+                }
+                val lineHeight = when {
+                    isActive -> 37.sp
+                    isPast -> 27.sp
+                    else -> 29.sp
+                }
+                val fontWeight = when {
+                    isActive -> FontWeight.ExtraBold
+                    isPast -> FontWeight.Medium
+                    else -> FontWeight.SemiBold
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isActive) trackColors.accent.copy(alpha = 0.18f) else Color.Transparent)
+                        .clickable {
+                            if (lyricsDoc.isSynced) onLineTap(line.timeMs)
+                        }
+                        .padding(
+                            horizontal = if (isActive) 12.dp else 10.dp,
+                            vertical = if (isActive) 12.dp else 4.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(trackColors.accent),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
                     }
-                    .padding(horizontal = 12.dp, vertical = if (isActive) 10.dp else 4.dp),
-            ) {
-                Text(
-                    text = line.text.ifBlank { "• • •" },
-                    color = textColor,
-                    fontSize = fontSize,
-                    lineHeight = lineHeight,
-                    fontWeight = fontWeight,
-                    textAlign = TextAlign.Start,
-                )
+                    Text(
+                        text = line.text.ifBlank { "• • •" },
+                        color = textColor,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = fontWeight,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
+
+        // Subtle edge fade gradients (zero blur cost)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(24.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(fadeColor.copy(alpha = 0.72f), Color.Transparent),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(24.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, fadeColor.copy(alpha = 0.90f)),
+                    ),
+                ),
+        )
     }
 }
 
@@ -382,7 +466,7 @@ private fun FallbackCoverView(
         Text(
             text = statusText,
             color = trackColors.accent.copy(alpha = 0.85f),
-            fontSize = 13.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
         )
     }

@@ -50,7 +50,6 @@ fun HomeScreen(
     val activity = context as? Activity
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val volumeState by viewModel.volumeState.collectAsStateWithLifecycle()
     val brightnessLevel by viewModel.brightnessLevel.collectAsStateWithLifecycle()
     val dimOverlayAlpha by viewModel.dimOverlayAlpha.collectAsStateWithLifecycle()
     val mcuDimEnabled by viewModel.mcuDimEnabled.collectAsStateWithLifecycle()
@@ -86,8 +85,8 @@ fun HomeScreen(
             .fillMaxSize()
             .background(CarColors.RootBackground),
     ) {
-        val outerPad = if (maxHeight < 500.dp) 8.dp else 12.dp
-        val gap = if (maxWidth < 1000.dp) 8.dp else 12.dp
+        val outerPad = if (maxHeight < 500.dp) 8.dp else 10.dp
+        val gap = if (maxWidth < 1000.dp) 8.dp else 10.dp
 
         Row(
             modifier = Modifier
@@ -95,10 +94,9 @@ fun HomeScreen(
                 .padding(outerPad),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            // 1. Narrow left rail (~11% width)
+            // 1. Sleek left dock (~6.8% width)
             LeftRail(
                 clockFlow = viewModel.clockState,
-                volumeState = volumeState,
                 brightnessLevel = brightnessLevel,
                 isPlaying = playbackState.isPlaying,
                 isLiked = isLiked,
@@ -106,14 +104,12 @@ fun HomeScreen(
                 onPlayPause = { viewModel.togglePlayPause() },
                 onNext = { viewModel.nextTrack(fromUser = true) },
                 onToggleLike = { viewModel.toggleLikeCurrent() },
-                onVolumeDown = { viewModel.volumeDown() },
-                onVolumeUp = { viewModel.volumeUp() },
                 onOpenBrightness = { showBrightness = true },
                 onOpenApps = { showApps = true },
-                modifier = Modifier.weight(0.11f),
+                modifier = Modifier.weight(0.068f),
             )
 
-            // 2. Map & Speedcams (~60% of remaining 89% = 0.534)
+            // 2. Map & Speedcams (~54.2% width)
             MapCard(
                 carLocation = carLocation,
                 hasGpsFix = hasGpsFix,
@@ -122,17 +118,12 @@ fun HomeScreen(
                 activeAlert = activeAlert,
                 mapStyle = settings.mapStyle,
                 onRequestLocationPermission = onRequestLocationPermission,
-                onToggleDemoGps = {
-                    val next = !settings.demoGpsEnabled
-                    viewModel.setDemoGpsEnabled(next)
-                    viewModel.showToast(if (next) "Демо GPS включён" else "Демо GPS выключен")
-                },
                 modifier = Modifier
-                    .weight(0.534f)
+                    .weight(0.542f)
                     .fillMaxHeight(),
             )
 
-            // 3. Yandex Music + Karaoke (~40% of remaining 89% = 0.356)
+            // 3. Yandex Music + Karaoke (~39.0% width)
             KaraokeMusicCard(
                 track = currentTrack,
                 playbackState = playbackState,
@@ -148,7 +139,7 @@ fun HomeScreen(
                 onToggleKaraoke = { viewModel.toggleKaraokeEnabled() },
                 onSeek = { pos -> viewModel.seekTo(pos) },
                 modifier = Modifier
-                    .weight(0.356f)
+                    .weight(0.390f)
                     .fillMaxHeight(),
             )
         }
