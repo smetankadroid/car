@@ -1,5 +1,6 @@
 package com.rk3326.carlauncher.core.navigation
 
+import com.rk3326.carlauncher.core.speedcam.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -74,8 +75,31 @@ data class PhotonPropertiesDto(
     val country: String? = null,
 )
 
+@Serializable
+data class NominatimPlaceDto(
+    val lat: String? = null,
+    val lon: String? = null,
+    val name: String? = null,
+    @SerialName("display_name") val displayName: String? = null,
+    val address: NominatimAddressDto? = null,
+)
+
+@Serializable
+data class NominatimAddressDto(
+    val road: String? = null,
+    val pedestrian: String? = null,
+    @SerialName("house_number") val houseNumber: String? = null,
+    val amenity: String? = null,
+    val shop: String? = null,
+    val city: String? = null,
+    val town: String? = null,
+    val village: String? = null,
+    val state: String? = null,
+    val country: String? = null,
+)
+
 /**
- * Free zero-API-key routing & geocoding client backed by OSRM and Photon (Komoot).
+ * Free zero-API-key routing, dual Russian geocoding (Nominatim + Photon), and reverse geocoding client.
  */
 class RoutingClient(
     private val httpClient: OkHttpClient,
@@ -144,20 +168,14 @@ class RoutingClient(
         }
     }
 
-    suspend fun searchPlaces(
-        query: String,
-        biasLat: Double,
-        biasLon: Double,
-    ): Result<List<PlaceSearchResult>> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext Result.success(emptyList())
-
+    suspend fun reverseGeocode(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val url = "https://photon.komoot.io/api/".toHttpUrl().newBuilder()
-                .addQueryParameter("q", trimmed)
-                .addQueryParameter("limit", "8")
-                .addQueryParameter("lat", String.format(Locale.US, "%.5f", biasLat))
-                .addQueryParameter("lon", String.format(Locale.US, "%.5f", biasLon))
+            val url = "https://nominatim.openstreetmap.org/reverse".toHttpUrl().newBuilder()
+                .addQueryParameter("lat", String.format(Locale.US, "%.6f", lat))
+                .addQueryParameter("lon", String.format(Locale.US, "%.6f", lon))
+                .addQueryParameter("format", "json")
+                .addQueryParameter("addressdetails", "1")
+                .addQueryParameter("accept-language", "ru")
                 .build()
 
             val request = Request.Builder()
@@ -167,32 +185,173 @@ class RoutingClient(
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("Ошибка поиска: HTTP ${response.code}")
-                val body = response.body?.string() ?: return@use emptyList()
-                val dto = json.decodeFromString<PhotonResponse>(body)
-                dto.features.mapNotNull { f ->
-                    val coords = f.geometry?.coordinates ?: return@mapNotNull null
-                    if (coords.size < 2) return@mapNotNull null
-                    val props = f.properties ?: return@mapNotNull null
-                    val primaryName = props.name?.takeIf { it.isNotBlank() }
-                        ?: listOfNotNull(props.street, props.houseNumber).joinToString(", ").takeIf { it.isNotBlank() }
-                        ?: return@mapNotNull null
-                    val subtitle = listOfNotNull(
-                        props.street?.takeIf { it != primaryName },
-                        props.houseNumber?.takeIf { !primaryName.contains(it) },
-                        props.city,
-                        props.state?.takeIf { it != props.city },
-                    ).filter { it.isNotBlank() }.distinct().joinToString(", ")
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                val dto = json.decodeFromString<NominatimPlaceDto>(body)
+                formatShortAddress(dto.address, dto.name, dto.displayName)
+            }
+        }.getOrNull()
+    }
 
-                    PlaceSearchResult(
-                        name = primaryName,
-                        subtitle = subtitle.ifBlank { props.country.orEmpty() },
-                        lat = coords[1],
-                        lon = coords[0],
-                    )
+    suspend fun searchPlaces(
+        query: String,
+        biasLat: Double,
+        biasLon: Double,
+        boundedOnly: Boolean = false,
+    ): Result<List<PlaceSearchResult>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext Result.success(emptyList())
+
+        runCatching {
+            val nominatimResults = queryNominatim(trimmed, biasLat, biasLon, boundedOnly)
+            val photonResults = if (!boundedOnly || nominatimResults.size < 4) {
+                queryPhoton(trimmed, biasLat, biasLon)
+            } else {
+                emptyList()
+            }
+
+            // Merge & deduplicate within 80 m
+            val merged = ArrayList<PlaceSearchResult>(nominatimResults.size + photonResults.size)
+            for (candidate in nominatimResults + photonResults) {
+                val duplicate = merged.any {
+                    GeoMath.distanceMeters(it.lat, it.lon, candidate.lat, candidate.lon) < 80.0
+                }
+                if (!duplicate) {
+                    merged.add(candidate)
                 }
             }
+
+            val finalResults = if (boundedOnly) {
+                merged.sortedBy { GeoMath.distanceMeters(biasLat, biasLon, it.lat, it.lon) }
+            } else {
+                merged
+            }
+            finalResults.take(10)
         }
+    }
+
+    private fun queryNominatim(
+        query: String,
+        biasLat: Double,
+        biasLon: Double,
+        boundedOnly: Boolean,
+    ): List<PlaceSearchResult> = runCatching {
+        val delta = 0.25
+        val viewbox = String.format(
+            Locale.US,
+            "%.4f,%.4f,%.4f,%.4f",
+            biasLon - delta,
+            biasLat + delta,
+            biasLon + delta,
+            biasLat - delta,
+        )
+        val url = "https://nominatim.openstreetmap.org/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .addQueryParameter("format", "json")
+            .addQueryParameter("addressdetails", "1")
+            .addQueryParameter("limit", "8")
+            .addQueryParameter("accept-language", "ru")
+            .addQueryParameter("viewbox", viewbox)
+            .addQueryParameter("bounded", if (boundedOnly) "1" else "0")
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use emptyList()
+            val body = response.body?.string() ?: return@use emptyList()
+            val list = json.decodeFromString<List<NominatimPlaceDto>>(body)
+            list.mapNotNull { dto ->
+                val lat = dto.lat?.toDoubleOrNull() ?: return@mapNotNull null
+                val lon = dto.lon?.toDoubleOrNull() ?: return@mapNotNull null
+                val shortName = formatShortAddress(dto.address, dto.name, dto.displayName)
+                    ?: return@mapNotNull null
+                val city = dto.address?.city ?: dto.address?.town ?: dto.address?.village
+                val subtitle = listOfNotNull(
+                    dto.address?.road?.takeIf { !shortName.contains(it, ignoreCase = true) },
+                    city?.takeIf { !shortName.contains(it, ignoreCase = true) },
+                    dto.address?.state?.takeIf { it != city },
+                ).filter { it.isNotBlank() }.distinct().joinToString(", ")
+
+                PlaceSearchResult(
+                    name = shortName,
+                    subtitle = subtitle,
+                    lat = lat,
+                    lon = lon,
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun queryPhoton(
+        query: String,
+        biasLat: Double,
+        biasLon: Double,
+    ): List<PlaceSearchResult> = runCatching {
+        val url = "https://photon.komoot.io/api/".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .addQueryParameter("limit", "8")
+            .addQueryParameter("lat", String.format(Locale.US, "%.5f", biasLat))
+            .addQueryParameter("lon", String.format(Locale.US, "%.5f", biasLon))
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use emptyList()
+            val body = response.body?.string() ?: return@use emptyList()
+            val dto = json.decodeFromString<PhotonResponse>(body)
+            dto.features.mapNotNull { f ->
+                val coords = f.geometry?.coordinates ?: return@mapNotNull null
+                if (coords.size < 2) return@mapNotNull null
+                val props = f.properties ?: return@mapNotNull null
+                val primaryName = props.name?.takeIf { it.isNotBlank() }
+                    ?: listOfNotNull(props.street, props.houseNumber).joinToString(", ").takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val subtitle = listOfNotNull(
+                    props.street?.takeIf { it != primaryName },
+                    props.houseNumber?.takeIf { !primaryName.contains(it) },
+                    props.city,
+                    props.state?.takeIf { it != props.city },
+                ).filter { it.isNotBlank() }.distinct().joinToString(", ")
+
+                PlaceSearchResult(
+                    name = primaryName,
+                    subtitle = subtitle.ifBlank { props.country.orEmpty() },
+                    lat = coords[1],
+                    lon = coords[0],
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun formatShortAddress(
+        addr: NominatimAddressDto?,
+        name: String?,
+        displayName: String?,
+    ): String? {
+        val road = addr?.road ?: addr?.pedestrian
+        val house = addr?.houseNumber
+        val poi = name?.takeIf { it.isNotBlank() } ?: addr?.amenity ?: addr?.shop
+
+        val formatted = when {
+            !poi.isNullOrBlank() && !road.isNullOrBlank() && !poi.equals(road, ignoreCase = true) -> {
+                if (!house.isNullOrBlank()) "$poi, $road, $house" else "$poi, $road"
+            }
+            !road.isNullOrBlank() && !house.isNullOrBlank() -> "$road, $house"
+            !road.isNullOrBlank() -> road
+            !poi.isNullOrBlank() -> poi
+            else -> displayName?.split(',')?.take(2)?.joinToString(", ")?.trim()
+        }
+        return formatted?.takeIf { it.isNotBlank() }
     }
 
     private fun mapManeuver(type: String, modifier: String?): Pair<ManeuverType, String> {
@@ -216,6 +375,6 @@ class RoutingClient(
     }
 
     companion object {
-        private const val USER_AGENT = "CarLauncherRK3326/1.2 (Android)"
+        private const val USER_AGENT = "CarLauncherRK3326/1.3 (Android; car-launcher)"
     }
 }

@@ -61,11 +61,14 @@ class YandexMusicRepository(
         _authState.value = AuthState.DemoMode
     }
 
-    override suspend fun fetchMyWave(queueSeedTrackId: String?): Result<RotorBatch> {
+    override suspend fun fetchMyWave(
+        queueSeedTrackId: String?,
+        stationId: String,
+    ): Result<RotorBatch> {
         if (isDemoMode) {
             return Result.success(RotorBatch(batchId = "demo-batch", tracks = DemoMusicCatalog.tracks))
         }
-        return apiClient.getMyWaveTracks(token, queueSeedTrackId)
+        return apiClient.getMyWaveTracks(token, queueSeedTrackId, stationId)
     }
 
     override suspend fun sendWaveFeedback(
@@ -73,9 +76,10 @@ class YandexMusicRepository(
         trackId: String?,
         batchId: String?,
         totalPlayedSeconds: Double,
+        stationId: String,
     ) {
         if (isDemoMode) return
-        apiClient.sendWaveFeedback(token, type, trackId, batchId, totalPlayedSeconds)
+        apiClient.sendWaveFeedback(token, type, trackId, batchId, totalPlayedSeconds, stationId)
     }
 
     override suspend fun fetchPlaylists(): Result<List<PlaylistSummary>> {

@@ -58,21 +58,37 @@ class YandexMusicApiClient(
         }
     }
 
-    suspend fun getMyWaveTracks(token: String, queueSeedTrackId: String? = null): Result<RotorBatch> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val urlBuilder = "$BASE_URL/rotor/station/user:onyourwave/tracks".toHttpUrl().newBuilder()
-                    .addQueryParameter("settings2", "true")
-                if (!queueSeedTrackId.isNullOrBlank()) {
-                    urlBuilder.addQueryParameter("queue", queueSeedTrackId)
-                }
-                val body = executeGet(urlBuilder.build().toString(), token)
-                val env = json.decodeFromString<RotorTracksEnvelope>(body)
-                val result = env.result ?: error("Пустой ответ Моей волны")
-                val tracks = result.sequence.mapNotNull { it.track?.toDomain() }
-                RotorBatch(batchId = result.batchId, tracks = tracks)
-            }
+    suspend fun getMyWaveTracks(
+        token: String,
+        queueSeedTrackId: String? = null,
+        stationId: String = WaveStation.MY_WAVE.stationId,
+    ): Result<RotorBatch> = withContext(Dispatchers.IO) {
+        val primary = fetchStationTracks(token, queueSeedTrackId, stationId)
+        if (primary.isSuccess && primary.getOrNull()?.tracks?.isNotEmpty() == true) {
+            return@withContext primary
         }
+        if (stationId != WaveStation.MY_WAVE.stationId) {
+            return@withContext fetchStationTracks(token, queueSeedTrackId, WaveStation.MY_WAVE.stationId)
+        }
+        primary
+    }
+
+    private fun fetchStationTracks(
+        token: String,
+        queueSeedTrackId: String?,
+        stationId: String,
+    ): Result<RotorBatch> = runCatching {
+        val urlBuilder = "$BASE_URL/rotor/station/$stationId/tracks".toHttpUrl().newBuilder()
+            .addQueryParameter("settings2", "true")
+        if (!queueSeedTrackId.isNullOrBlank()) {
+            urlBuilder.addQueryParameter("queue", queueSeedTrackId)
+        }
+        val body = executeGet(urlBuilder.build().toString(), token)
+        val env = json.decodeFromString<RotorTracksEnvelope>(body)
+        val result = env.result ?: error("Пустой ответ волны")
+        val tracks = result.sequence.mapNotNull { it.track?.toDomain() }
+        RotorBatch(batchId = result.batchId, tracks = tracks)
+    }
 
     suspend fun sendWaveFeedback(
         token: String,
@@ -80,9 +96,10 @@ class YandexMusicApiClient(
         trackId: String?,
         batchId: String?,
         totalPlayedSeconds: Double,
+        stationId: String = WaveStation.MY_WAVE.stationId,
     ) = withContext(Dispatchers.IO) {
         runCatching {
-            val urlBuilder = "$BASE_URL/rotor/station/user:onyourwave/feedback".toHttpUrl().newBuilder()
+            val urlBuilder = "$BASE_URL/rotor/station/$stationId/feedback".toHttpUrl().newBuilder()
             if (!batchId.isNullOrBlank()) {
                 urlBuilder.addQueryParameter("batch-id", batchId)
             }

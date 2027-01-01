@@ -39,6 +39,13 @@ enum class MusicFeedSection(val labelRu: String) {
     SEARCH("Поиск"),
 }
 
+enum class WaveStation(val stationId: String, val labelRu: String) {
+    MY_WAVE("user:onyourwave", "Моя волна"),
+    DRIVING("activity:driving", "В дорогу"),
+    ENERGETIC("mood:energetic", "Бодрое"),
+    CALM("mood:calm", "Спокойное"),
+}
+
 data class RotorBatch(
     val batchId: String?,
     val tracks: List<Track>,

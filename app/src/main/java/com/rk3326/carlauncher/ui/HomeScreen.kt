@@ -75,7 +75,10 @@ fun HomeScreen(
     val pickedPoint by viewModel.pickedPoint.collectAsStateWithLifecycle()
     val activeNavigation by viewModel.activeNavigation.collectAsStateWithLifecycle()
     val isRouting by viewModel.isRouting.collectAsStateWithLifecycle()
+    val isVoiceMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
+    val navCameraPulse by viewModel.navCameraPulse.collectAsStateWithLifecycle()
     val placeResults by viewModel.placeResults.collectAsStateWithLifecycle()
+    val recentDestinations by viewModel.recentDestinations.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
 
     val apps by viewModel.apps.collectAsStateWithLifecycle()
@@ -131,7 +134,6 @@ fun HomeScreen(
                 .padding(outerPad),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            // 1. Sleek left dock
             LeftRail(
                 clockFlow = viewModel.clockState,
                 brightnessLevel = brightnessLevel,
@@ -146,7 +148,6 @@ fun HomeScreen(
                 modifier = Modifier.weight(railWeight),
             )
 
-            // 2. Map, Speedcams & Turn-by-Turn Navigation
             MapCard(
                 carLocation = carLocation,
                 hasGpsFix = hasGpsFix,
@@ -156,19 +157,21 @@ fun HomeScreen(
                 pickedPoint = pickedPoint,
                 activeNavigation = activeNavigation,
                 isRouting = isRouting,
+                isVoiceMuted = isVoiceMuted,
+                navCameraPulse = navCameraPulse,
                 mapStyle = settings.mapStyle,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
                 onStartNavigation = { lat, lon, label -> viewModel.startNavigationTo(lat, lon, label) },
                 onDismissPickedPoint = { viewModel.dismissPickedPoint() },
                 onCancelNavigation = { viewModel.cancelNavigation() },
+                onToggleVoiceMute = { viewModel.toggleVoiceMute() },
                 onOpenSearch = { showPlaceSearch = true },
                 modifier = Modifier
                     .weight(mapWeight)
                     .fillMaxHeight(),
             )
 
-            // 3. Yandex Music + Live Karaoke / Cover Showcase
             KaraokeMusicCard(
                 track = currentTrack,
                 playbackState = playbackState,
@@ -189,7 +192,6 @@ fun HomeScreen(
             )
         }
 
-        // Overlays
         if (showBrightness) {
             BrightnessPopup(
                 brightnessLevel = brightnessLevel,
@@ -209,12 +211,13 @@ fun HomeScreen(
         if (showPlaceSearch) {
             PlaceSearchSheet(
                 results = placeResults,
+                recentDestinations = recentDestinations,
                 isSearching = isSearchingPlaces,
                 showBackButton = settings.fullscreenImmersive,
-                onSearch = { query -> viewModel.searchPlaces(query) },
+                onSearch = { query, bounded -> viewModel.searchPlaces(query, bounded) },
                 onSelectPlace = { place ->
                     showPlaceSearch = false
-                    viewModel.startNavigationTo(place.lat, place.lon, place.name)
+                    viewModel.startNavigationTo(place.lat, place.lon, place.name, place.subtitle)
                 },
                 onDismiss = { showPlaceSearch = false },
             )
@@ -279,7 +282,6 @@ fun HomeScreen(
             )
         }
 
-        // Transient status toast
         AnimatedVisibility(
             visible = !statusToast.isNullOrBlank(),
             enter = fadeIn(),
@@ -304,7 +306,6 @@ fun HomeScreen(
             }
         }
 
-        // Guaranteed MCU fallback software dim overlay (never intercepts touch events)
         if (dimOverlayAlpha > 0.005f) {
             Box(
                 modifier = Modifier

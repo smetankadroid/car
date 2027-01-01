@@ -40,10 +40,10 @@ data class TrackDynamicColors(
 val LocalTrackColors = compositionLocalOf { TrackDynamicColors() }
 
 object CarColors {
-    val RootBackground = Color(0xFF07090E)
-    val SurfaceCard = Color(0xFF10141D)
-    val SurfaceCardAlt = Color(0xFF181F2D)
-    val SurfaceBorder = Color(0x1EFFFFFF)
+    val RootBackground = Color(0xFF06080C)
+    val SurfaceCard = Color(0xFF10141E)
+    val SurfaceCardAlt = Color(0xFF182030)
+    val SurfaceBorder = Color(0x0EFFFFFF)
     val TextPrimary = Color(0xFFF2F5FA)
     val TextSecondary = Color(0xFFA2AEC2)
     val TextMuted = Color(0xFF66738A)

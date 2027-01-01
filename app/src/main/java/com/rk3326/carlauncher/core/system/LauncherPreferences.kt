@@ -33,6 +33,7 @@ data class LauncherSettings(
     val mapStyle: MapStylePref = MapStylePref.DARK_AUTO,
     val demoGpsEnabled: Boolean = false,
     val karaokeEnabled: Boolean = true,
+    val recentDestinationsSerialized: String = "",
 )
 
 class LauncherPreferences(private val context: Context) {
@@ -48,6 +49,7 @@ class LauncherPreferences(private val context: Context) {
         val MAP_STYLE = stringPreferencesKey("map_style")
         val DEMO_GPS = booleanPreferencesKey("demo_gps_enabled")
         val KARAOKE_ENABLED = booleanPreferencesKey("karaoke_enabled")
+        val RECENT_DESTINATIONS = stringPreferencesKey("recent_destinations")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
@@ -67,6 +69,7 @@ class LauncherPreferences(private val context: Context) {
             mapStyle = style,
             demoGpsEnabled = prefs[Keys.DEMO_GPS] ?: false,
             karaokeEnabled = prefs[Keys.KARAOKE_ENABLED] ?: true,
+            recentDestinationsSerialized = prefs[Keys.RECENT_DESTINATIONS].orEmpty(),
         )
     }
 
@@ -111,5 +114,19 @@ class LauncherPreferences(private val context: Context) {
 
     suspend fun setKaraokeEnabled(enabled: Boolean) {
         context.carLauncherDataStore.edit { it[Keys.KARAOKE_ENABLED] = enabled }
+    }
+
+    suspend fun saveRecentDestination(name: String, subtitle: String, lat: Double, lon: Double) {
+        val cleanName = name.replace("|", " ").replace("\n", " ").trim()
+        val cleanSub = subtitle.replace("|", " ").replace("\n", " ").trim()
+        val entry = "$cleanName|$cleanSub|$lat|$lon"
+        context.carLauncherDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_DESTINATIONS]
+                .orEmpty()
+                .lineSequence()
+                .filter { it.isNotBlank() && !it.startsWith("$cleanName|") }
+                .toList()
+            prefs[Keys.RECENT_DESTINATIONS] = (listOf(entry) + current).take(6).joinToString("\n")
+        }
     }
 }

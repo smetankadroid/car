@@ -40,6 +40,7 @@ import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.core.yandex.DemoMusicCatalog
 import com.rk3326.carlauncher.core.yandex.PlaylistSummary
 import com.rk3326.carlauncher.core.yandex.Track
+import com.rk3326.carlauncher.core.yandex.WaveStation
 import com.rk3326.carlauncher.ui.theme.PaletteColorExtractor
 import com.rk3326.carlauncher.ui.theme.TrackDynamicColors
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +77,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val brightnessLevel: StateFlow<Float> = container.brightnessController.level
     val dimOverlayAlpha: StateFlow<Float> = container.brightnessController.dimOverlayAlpha
     val mcuDimEnabled: StateFlow<Boolean> = container.brightnessController.mcuDimEnabled
+    val isVoiceMuted: StateFlow<Boolean> = container.voiceNavigator.isMuted
 
     val apps: StateFlow<List<InstalledApp>> = appRepository.apps
     val authState: StateFlow<AuthState> = container.musicRepository.authState
@@ -93,6 +95,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue: StateFlow<List<Track>> = _queue.asStateFlow()
+
+    private val _activeWaveStation = MutableStateFlow(WaveStation.MY_WAVE)
+    val activeWaveStation: StateFlow<WaveStation> = _activeWaveStation.asStateFlow()
 
     private var currentQueueIndex = 0
     private var currentBatchId: String? = null
@@ -128,6 +133,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSearchingPlaces = MutableStateFlow(false)
     val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces.asStateFlow()
 
+    private val _recentDestinations = MutableStateFlow<List<PlaceSearchResult>>(emptyList())
+    val recentDestinations: StateFlow<List<PlaceSearchResult>> = _recentDestinations.asStateFlow()
+
+    private val _navCameraPulse = MutableStateFlow(0)
+    val navCameraPulse: StateFlow<Int> = _navCameraPulse.asStateFlow()
+
     private var activeRoute: NavigationRoute? = null
     private var lastRerouteAttemptMs: Long = 0L
 
@@ -153,6 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var paletteJob: Job? = null
     private var testAlertJob: Job? = null
     private var routeJob: Job? = null
+    private var reverseGeocodeJob: Job? = null
     private var lastAppliedToken: String? = null
 
     init {
@@ -174,6 +186,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val initial = container.preferences.settingsFlow.first()
             _settings.value = initial
+            _recentDestinations.value = parseRecentDestinations(initial.recentDestinationsSerialized)
             container.brightnessController.setState(
                 level = initial.brightnessLevel,
                 mcuDimEnabled = initial.mcuSoftwareDimEnabled,
@@ -192,6 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             container.preferences.settingsFlow.collectLatest { updated ->
                 _settings.value = updated
+                _recentDestinations.value = parseRecentDestinations(updated.recentDestinationsSerialized)
                 gpsTracker.setDemoRouteEnabled(updated.demoGpsEnabled)
                 if (updated.yandexToken != lastAppliedToken) {
                     lastAppliedToken = updated.yandexToken
@@ -222,7 +236,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .collectLatest { (loc, index) ->
                     val currentSettings = _settings.value
 
-                    // Update active navigation guidance
+                    // Update active navigation guidance + Russian TTS voice prompts
                     val route = activeRoute
                     if (route != null) {
                         val eval = NavigationTracker.evaluate(
@@ -235,9 +249,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             activeRoute = null
                             _activeNavigation.value = null
                             gpsTracker.setDemoNavigationGeometry(null)
+                            container.voiceNavigator.announceArrival()
                             showToast("Вы прибыли в пункт назначения")
                         } else {
                             _activeNavigation.value = eval.state
+                            container.voiceNavigator.announceStepIfNeeded(
+                                eval.state.nextStep,
+                                eval.state.distanceToNextStepMeters,
+                            )
                             val now = System.currentTimeMillis()
                             if (eval.isOffRoute && !_isRouting.value && now - lastRerouteAttemptMs > 10_000L) {
                                 lastRerouteAttemptMs = now
@@ -270,17 +289,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Navigation actions
     fun onMapTapped(lat: Double, lon: Double) {
-        val label = String.format(Locale.US, "%.4f, %.4f", lat, lon)
-        _pickedPoint.value = PickedMapPoint(lat = lat, lon = lon, label = label)
+        val fallback = String.format(Locale.US, "%.4f, %.4f", lat, lon)
+        _pickedPoint.value = PickedMapPoint(lat = lat, lon = lon, label = "Определение адреса…")
+        reverseGeocodeJob?.cancel()
+        reverseGeocodeJob = viewModelScope.launch {
+            val resolved = container.routingClient.reverseGeocode(lat, lon)
+            val current = _pickedPoint.value
+            if (current != null && current.lat == lat && current.lon == lon) {
+                _pickedPoint.value = current.copy(label = resolved ?: fallback)
+            }
+        }
     }
 
     fun dismissPickedPoint() {
+        reverseGeocodeJob?.cancel()
         _pickedPoint.value = null
     }
 
-    fun startNavigationTo(lat: Double, lon: Double, label: String) {
+    fun startNavigationTo(lat: Double, lon: Double, label: String, subtitle: String = "") {
+        reverseGeocodeJob?.cancel()
         _pickedPoint.value = null
         lastRerouteAttemptMs = System.currentTimeMillis()
+        if (label.isNotBlank() && !label.startsWith("Определение")) {
+            viewModelScope.launch {
+                container.preferences.saveRecentDestination(label, subtitle, lat, lon)
+            }
+        }
         buildRouteTo(lat, lon, label, isReroute = false)
     }
 
@@ -290,14 +324,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeNavigation.value = null
         _pickedPoint.value = null
         _isRouting.value = false
+        container.voiceNavigator.resetRouteAnnouncements()
         gpsTracker.setDemoNavigationGeometry(null)
     }
 
-    fun searchPlaces(query: String) {
+    fun toggleVoiceMute() = container.voiceNavigator.toggleMute()
+
+    fun searchPlaces(query: String, boundedOnly: Boolean = false) {
         val loc = carLocation.value
         viewModelScope.launch {
             _isSearchingPlaces.value = true
-            container.routingClient.searchPlaces(query, loc.latitude, loc.longitude).fold(
+            container.routingClient.searchPlaces(
+                query = query,
+                biasLat = loc.latitude,
+                biasLon = loc.longitude,
+                boundedOnly = boundedOnly,
+            ).fold(
                 onSuccess = { _placeResults.value = it },
                 onFailure = { err ->
                     _placeResults.value = emptyList()
@@ -328,7 +370,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         gpsTracker.setDemoNavigationGeometry(route.geometry)
                     }
                     if (!isReroute) {
-                        showToast("Маршрут построен: $label")
+                        _navCameraPulse.value += 1
+                        container.voiceNavigator.announceRouteStart(
+                            route.totalDistanceMeters,
+                            route.totalDurationSeconds,
+                        )
                     }
                 },
                 onFailure = { err ->
@@ -341,6 +387,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun parseRecentDestinations(serialized: String): List<PlaceSearchResult> {
+        if (serialized.isBlank()) return emptyList()
+        return serialized.lineSequence().mapNotNull { line ->
+            val parts = line.split('|')
+            if (parts.size < 4) return@mapNotNull null
+            val lat = parts[2].toDoubleOrNull() ?: return@mapNotNull null
+            val lon = parts[3].toDoubleOrNull() ?: return@mapNotNull null
+            PlaceSearchResult(
+                name = parts[0],
+                subtitle = parts[1],
+                lat = lat,
+                lon = lon,
+            )
+        }.toList()
+    }
+
     fun refreshPermissions() {
         _permissionRefreshTick.value += 1
     }
@@ -350,11 +412,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gpsTracker.startRealUpdates()
     }
 
-    fun loadMyWaveAndPlay(autoPlay: Boolean = true) {
+    fun loadMyWaveAndPlay(
+        autoPlay: Boolean = true,
+        station: WaveStation = _activeWaveStation.value,
+    ) {
+        _activeWaveStation.value = station
         viewModelScope.launch {
             _isLibraryLoading.value = true
             val seed = _currentTrack.value?.takeUnless { it.isDemo }?.id
-            container.musicRepository.fetchMyWave(seed).fold(
+            container.musicRepository.fetchMyWave(seed, station.stationId).fold(
                 onSuccess = { batch ->
                     currentBatchId = batch.batchId
                     if (batch.tracks.isNotEmpty()) {
@@ -363,7 +429,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 },
                 onFailure = { err ->
-                    showToast("Не удалось загрузить «Мою волну»: ${err.message}")
+                    showToast("Не удалось загрузить волну: ${err.message}")
                 },
             )
             _isLibraryLoading.value = false
@@ -387,7 +453,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current != null && !current.isDemo && currentBatchId != null) {
             viewModelScope.launch {
                 val event = if (fromUser) "skip" else "trackFinished"
-                container.musicRepository.sendWaveFeedback(event, current.id, currentBatchId, playedSec)
+                container.musicRepository.sendWaveFeedback(
+                    type = event,
+                    trackId = current.id,
+                    batchId = currentBatchId,
+                    totalPlayedSeconds = playedSec,
+                    stationId = _activeWaveStation.value.stationId,
+                )
             }
         }
 
@@ -397,7 +469,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (nextIndex < list.size) {
             loadTrackAtIndex(nextIndex, autoPlay = true)
         } else if (!container.musicRepository.isDemoMode) {
-            loadMyWaveAndPlay(autoPlay = true)
+            loadMyWaveAndPlay(autoPlay = true, station = _activeWaveStation.value)
         } else {
             loadTrackAtIndex(0, autoPlay = true)
         }
@@ -416,6 +488,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleLikeCurrent() {
         val track = _currentTrack.value ?: return
+        toggleLikeTrack(track)
+    }
+
+    fun toggleLikeTrack(track: Track) {
         viewModelScope.launch {
             container.musicRepository.toggleLike(track).fold(
                 onSuccess = { liked ->
@@ -474,7 +550,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 autoPlay = autoPlay,
                             )
                             currentBatchId?.let { bid ->
-                                container.musicRepository.sendWaveFeedback("trackStarted", track.id, bid)
+                                container.musicRepository.sendWaveFeedback(
+                                    type = "trackStarted",
+                                    trackId = track.id,
+                                    batchId = bid,
+                                    stationId = _activeWaveStation.value.stationId,
+                                )
                             }
                         }
                     },

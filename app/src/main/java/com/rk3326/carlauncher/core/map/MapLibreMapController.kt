@@ -226,6 +226,22 @@ class MapLibreMapController(
         }
     }
 
+    override fun enterNavigationCamera() {
+        followMode = CameraFollowMode.COURSE_UP
+        isCenteredOnCar = true
+        onFollowStateChanged(followMode, true)
+        lastCarLocation?.let { loc ->
+            val libreMap = map ?: return
+            val position = CameraPosition.Builder()
+                .target(LatLng(loc.latitude, loc.longitude))
+                .zoom(NAV_ZOOM)
+                .bearing(loc.bearingDeg.toDouble())
+                .tilt(0.0)
+                .build()
+            libreMap.animateCamera(CameraUpdateFactory.newCameraPosition(position), 500)
+        }
+    }
+
     override fun recenter() {
         isCenteredOnCar = true
         onFollowStateChanged(followMode, true)
@@ -459,6 +475,7 @@ class MapLibreMapController(
 
     companion object {
         private const val DEFAULT_ZOOM = 15.2
+        private const val NAV_ZOOM = 16.8
         private const val MAX_RENDERED_CAMERAS = 25
         private const val ROUTE_SOURCE_ID = "route-source"
         private const val ROUTE_CASING_LAYER_ID = "route-casing-layer"

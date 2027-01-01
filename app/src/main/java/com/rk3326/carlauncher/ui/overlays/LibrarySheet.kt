@@ -1,14 +1,15 @@
 package com.rk3326.carlauncher.ui.overlays
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,24 +17,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,19 +52,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.core.yandex.MusicFeedSection
 import com.rk3326.carlauncher.core.yandex.PlaylistSummary
 import com.rk3326.carlauncher.core.yandex.Track
+import com.rk3326.carlauncher.core.yandex.WaveStation
 import com.rk3326.carlauncher.ui.MainViewModel
 import com.rk3326.carlauncher.ui.components.TrackCoverArt
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun LibrarySheet(
@@ -65,6 +80,9 @@ fun LibrarySheet(
 ) {
     val trackColors = LocalTrackColors.current
     val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val activeStation by viewModel.activeWaveStation.collectAsStateWithLifecycle()
+    val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
     val queue by viewModel.queue.collectAsStateWithLifecycle()
     val likedTracks by viewModel.likedTracksList.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
@@ -74,19 +92,29 @@ fun LibrarySheet(
     var section by remember { mutableStateOf(MusicFeedSection.MY_WAVE) }
     var searchQuery by remember { mutableStateOf("") }
 
+    // Live debounced track search in Yandex Music
+    LaunchedEffect(searchQuery, section) {
+        if (section == MusicFeedSection.SEARCH) {
+            val trimmed = searchQuery.trim()
+            if (trimmed.length >= 2) {
+                delay(450L)
+                viewModel.searchTracks(trimmed)
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xD9070A0F))
-            .padding(20.dp),
+            .background(Color(0xE806080C))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(28.dp))
                 .background(CarColors.SurfaceCard)
-                .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(28.dp))
-                .padding(20.dp),
+                .padding(horizontal = 22.dp, vertical = 18.dp),
         ) {
             // Header
             Row(
@@ -97,9 +125,9 @@ fun LibrarySheet(
                 if (showBackButton) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CarColors.SurfaceCardAlt)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x16FFFFFF))
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -107,26 +135,33 @@ fun LibrarySheet(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Назад",
                             tint = CarColors.TextPrimary,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
                 Text(
                     text = "Яндекс.Музыка",
                     color = CarColors.TextPrimary,
-                    fontSize = 22.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(6.dp))
 
-                // Tabs
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Horizontally scrollable pill tabs
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     MusicFeedSection.entries.forEach { tab ->
                         val selected = tab == section
                         Box(
                             modifier = Modifier
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) trackColors.accent else CarColors.SurfaceCardAlt)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(if (selected) trackColors.accent else Color(0x14FFFFFF))
                                 .clickable {
                                     section = tab
                                     when (tab) {
@@ -143,23 +178,40 @@ fun LibrarySheet(
                                 color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
                         }
                     }
                 }
 
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(trackColors.accent.copy(alpha = 0.14f))
+                        .clickable(onClick = onOpenSettings),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "Настройки входа",
                         tint = trackColors.accent,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x16FFFFFF))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Закрыть",
                         tint = CarColors.TextSecondary,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -169,15 +221,14 @@ fun LibrarySheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(trackColors.musicCardElevated)
-                        .border(1.dp, trackColors.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(trackColors.musicCardElevated.copy(alpha = 0.85f))
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Активен демо-режим с готовым караоке LRC. Войдите по OAuth-токену для «Моей волны» и плейлистов.",
+                        text = "Демо-режим. Войдите по OAuth-токену для Моей волны, лайков и плейлистов.",
                         color = CarColors.TextPrimary,
                         fontSize = 14.sp,
                         modifier = Modifier.weight(1f),
@@ -185,44 +236,78 @@ fun LibrarySheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Button(
                         onClick = onOpenSettings,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(20.dp),
                     ) {
                         Text("Войти")
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             when (section) {
                 MusicFeedSection.MY_WAVE -> {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "Текущая очередь (${queue.size})",
-                            color = CarColors.TextSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Button(
-                            onClick = {
-                                viewModel.loadMyWaveAndPlay(autoPlay = true)
-                                onDismiss()
-                            },
-                            shape = RoundedCornerShape(14.dp),
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Обновить Мою волну")
+                            WaveStation.entries.forEach { station ->
+                                val selected = station == activeStation
+                                Box(
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(
+                                            if (selected) trackColors.accent.copy(alpha = 0.24f) else Color(0x10FFFFFF),
+                                        )
+                                        .clickable {
+                                            viewModel.loadMyWaveAndPlay(autoPlay = true, station = station)
+                                        }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = station.labelRu,
+                                        color = if (selected) trackColors.accent else CarColors.TextSecondary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x14FFFFFF))
+                                .clickable {
+                                    viewModel.loadMyWaveAndPlay(autoPlay = true, station = activeStation)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Обновить волну",
+                                tint = CarColors.TextPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     TrackList(
                         tracks = queue,
+                        currentTrackId = currentTrack?.id,
+                        likedIds = likedIds,
                         isLoading = isLoading,
+                        onToggleLike = { viewModel.toggleLikeTrack(it) },
                         onSelect = { idx ->
                             viewModel.playFromQueue(queue, idx)
                             onDismiss()
@@ -233,7 +318,10 @@ fun LibrarySheet(
                 MusicFeedSection.LIKED -> {
                     TrackList(
                         tracks = likedTracks,
+                        currentTrackId = currentTrack?.id,
+                        likedIds = likedIds,
                         isLoading = isLoading,
+                        onToggleLike = { viewModel.toggleLikeTrack(it) },
                         onSelect = { idx ->
                             viewModel.playFromQueue(likedTracks, idx)
                             onDismiss()
@@ -242,7 +330,7 @@ fun LibrarySheet(
                 }
 
                 MusicFeedSection.PLAYLISTS -> {
-                    PlaylistList(
+                    PlaylistGrid(
                         playlists = playlists,
                         isLoading = isLoading,
                         onSelect = { pl ->
@@ -253,40 +341,53 @@ fun LibrarySheet(
                 }
 
                 MusicFeedSection.SEARCH -> {
-                    Row(
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text("Исполнитель, песня или альбом…", color = CarColors.TextSecondary)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = CarColors.TextSecondary,
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Очистить",
+                                    tint = CarColors.TextSecondary,
+                                    modifier = Modifier.clickable { searchQuery = "" },
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(28.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { viewModel.searchTracks(searchQuery) },
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = trackColors.accent.copy(alpha = 0.6f),
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = CarColors.TextPrimary,
+                            unfocusedTextColor = CarColors.TextPrimary,
+                            focusedContainerColor = Color(0x1AFFFFFF),
+                            unfocusedContainerColor = Color(0x12FFFFFF),
+                        ),
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Исполнитель или название трека…") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = trackColors.accent,
-                                unfocusedBorderColor = CarColors.SurfaceBorder,
-                                focusedTextColor = CarColors.TextPrimary,
-                                unfocusedTextColor = CarColors.TextPrimary,
-                                focusedContainerColor = CarColors.SurfaceCardAlt,
-                                unfocusedContainerColor = CarColors.SurfaceCardAlt,
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(
-                            onClick = { viewModel.searchTracks(searchQuery) },
-                            modifier = Modifier.height(54.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text("Найти")
-                        }
-                    }
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     TrackList(
                         tracks = searchResults,
+                        currentTrackId = currentTrack?.id,
+                        likedIds = likedIds,
                         isLoading = isLoading,
+                        emptyHint = if (searchQuery.isBlank()) "Начните вводить название трека или артиста" else "Ничего не найдено",
+                        onToggleLike = { viewModel.toggleLikeTrack(it) },
                         onSelect = { idx ->
                             viewModel.playFromQueue(searchResults, idx)
                             onDismiss()
@@ -301,49 +402,56 @@ fun LibrarySheet(
 @Composable
 private fun TrackList(
     tracks: List<Track>,
+    currentTrackId: String?,
+    likedIds: Set<String>,
     isLoading: Boolean,
+    emptyHint: String = "Список пуст",
+    onToggleLike: (Track) -> Unit,
     onSelect: (Int) -> Unit,
 ) {
+    val trackColors = LocalTrackColors.current
     if (isLoading && tracks.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(color = trackColors.accent)
         }
         return
     }
     if (tracks.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Список пуст", color = CarColors.TextSecondary, fontSize = 16.sp)
+            Text(emptyHint, color = CarColors.TextSecondary, fontSize = 16.sp)
         }
         return
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         itemsIndexed(tracks, key = { idx, t -> "${t.id}-$idx" }) { index, track ->
+            val isPlayingNow = track.id == currentTrackId
+            val isLiked = track.id in likedIds
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(CarColors.SurfaceCardAlt)
+                    .background(if (isPlayingNow) trackColors.accent.copy(alpha = 0.14f) else Color(0x0BFFFFFF))
                     .clickable { onSelect(index) }
-                    .padding(10.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TrackCoverArt(
                     track = track,
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+                        .clip(RoundedCornerShape(12.dp)),
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        color = CarColors.TextPrimary,
+                        color = if (isPlayingNow) trackColors.accent else CarColors.TextPrimary,
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -355,26 +463,45 @@ private fun TrackList(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Играть",
-                    tint = CarColors.TextSecondary,
-                    modifier = Modifier.size(28.dp),
-                )
+                if (isPlayingNow) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = trackColors.accent,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(20.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable { onToggleLike(track) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Лайк",
+                        tint = if (isLiked) Color(0xFFFF4D7D) else CarColors.TextSecondary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PlaylistList(
+private fun PlaylistGrid(
     playlists: List<PlaylistSummary>,
     isLoading: Boolean,
     onSelect: (PlaylistSummary) -> Unit,
 ) {
+    val trackColors = LocalTrackColors.current
     if (isLoading && playlists.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(color = trackColors.accent)
         }
         return
     }
@@ -384,43 +511,59 @@ private fun PlaylistList(
         }
         return
     }
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 148.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(playlists, key = { "${it.ownerUid}-${it.kind}" }) { playlist ->
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CarColors.SurfaceCardAlt)
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { onSelect(playlist) }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(4.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CarColors.SurfaceCard),
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(CarColors.SurfaceCardAlt),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = CarColors.TextSecondary)
+                    if (!playlist.coverUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = playlist.coverUrl,
+                            contentDescription = playlist.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = null,
+                            tint = trackColors.accent.copy(alpha = 0.7f),
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = playlist.title,
-                        color = CarColors.TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "${playlist.trackCount} треков",
-                        color = CarColors.TextSecondary,
-                        fontSize = 13.sp,
-                    )
-                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = playlist.title,
+                    color = CarColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${playlist.trackCount} треков",
+                    color = CarColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
             }
         }
     }

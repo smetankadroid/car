@@ -37,6 +37,7 @@ interface MapController {
     fun updateVisibleSpeedcams(cameras: List<Speedcam>)
     fun updateRoute(route: NavigationRoute?)
     fun updatePickedPoint(point: PickedMapPoint?)
+    fun enterNavigationCamera()
     fun recenter()
     fun toggleFollowMode(): CameraFollowMode
     fun zoomIn()

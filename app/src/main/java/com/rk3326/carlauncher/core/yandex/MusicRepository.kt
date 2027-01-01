@@ -10,12 +10,17 @@ interface MusicRepository {
     suspend fun applyToken(token: String): AuthState
     suspend fun logout()
 
-    suspend fun fetchMyWave(queueSeedTrackId: String? = null): Result<RotorBatch>
+    suspend fun fetchMyWave(
+        queueSeedTrackId: String? = null,
+        stationId: String = WaveStation.MY_WAVE.stationId,
+    ): Result<RotorBatch>
+
     suspend fun sendWaveFeedback(
         type: String,
         trackId: String?,
         batchId: String?,
         totalPlayedSeconds: Double = 0.0,
+        stationId: String = WaveStation.MY_WAVE.stationId,
     )
 
     suspend fun fetchPlaylists(): Result<List<PlaylistSummary>>

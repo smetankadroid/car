@@ -2,7 +2,6 @@ package com.rk3326.carlauncher.ui.overlays
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -50,6 +49,9 @@ import com.rk3326.carlauncher.core.system.InstalledApp
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 
+/**
+ * Clean Android Auto Coolwalk / Pixel-style app drawer with floating rounded icons (no boxy wireframe borders).
+ */
 @Composable
 fun AppsSheet(
     apps: List<InstalledApp>,
@@ -73,16 +75,15 @@ fun AppsSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xD9070A0F))
-            .padding(20.dp),
+            .background(Color(0xE806080C))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(28.dp))
                 .background(CarColors.SurfaceCard)
-                .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(28.dp))
-                .padding(20.dp),
+                .padding(horizontal = 22.dp, vertical = 18.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -92,9 +93,9 @@ fun AppsSheet(
                 if (showBackButton) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CarColors.SurfaceCardAlt)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x16FFFFFF))
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -102,14 +103,15 @@ fun AppsSheet(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Назад",
                             tint = CarColors.TextPrimary,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
 
                 Text(
-                    text = "Приложения (${filtered.size})",
+                    text = "Приложения",
                     color = CarColors.TextPrimary,
-                    fontSize = 22.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.Bold,
                 )
 
@@ -118,33 +120,33 @@ fun AppsSheet(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Поиск приложения…", fontSize = 14.sp) },
+                    placeholder = { Text("Поиск…", fontSize = 14.sp, color = CarColors.TextSecondary) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
                             tint = CarColors.TextSecondary,
+                            modifier = Modifier.size(20.dp),
                         )
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(28.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = trackColors.accent,
-                        unfocusedBorderColor = CarColors.SurfaceBorder,
+                        focusedBorderColor = trackColors.accent.copy(alpha = 0.6f),
+                        unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = CarColors.TextPrimary,
                         unfocusedTextColor = CarColors.TextPrimary,
-                        focusedContainerColor = CarColors.SurfaceCardAlt,
-                        unfocusedContainerColor = CarColors.SurfaceCardAlt,
+                        focusedContainerColor = Color(0x1AFFFFFF),
+                        unfocusedContainerColor = Color(0x12FFFFFF),
                     ),
-                    modifier = Modifier.width(300.dp),
+                    modifier = Modifier.width(260.dp),
                 )
 
                 Row(
                     modifier = Modifier
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(trackColors.musicCardElevated)
-                        .border(1.dp, trackColors.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(trackColors.accent.copy(alpha = 0.16f))
                         .clickable(onClick = onOpenSettings)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -153,23 +155,30 @@ fun AppsSheet(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "Настройки",
                         tint = trackColors.accent,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Настройки",
                         color = CarColors.TextPrimary,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
 
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x16FFFFFF))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Закрыть",
                         tint = CarColors.TextSecondary,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -181,15 +190,15 @@ fun AppsSheet(
                     Text(
                         text = if (apps.isEmpty()) "Приложения загружаются…" else "Ничего не найдено",
                         color = CarColors.TextSecondary,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                     )
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 136.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    columns = GridCells.Adaptive(minSize = 104.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(items = filtered, key = { it.key }) { app ->
@@ -219,28 +228,28 @@ private fun AppTile(
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(CarColors.SurfaceCardAlt)
-            .border(1.dp, CarColors.SurfaceBorder.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 14.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(CarColors.SurfaceCard),
-            contentAlignment = Alignment.Center,
-        ) {
-            val bmp = icon
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = app.label,
-                    modifier = Modifier.size(48.dp),
-                )
-            } else {
+        val bmp = icon
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = app.label,
+                modifier = Modifier
+                    .size(60.dp)
+                    .clip(RoundedCornerShape(18.dp)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CarColors.SurfaceCardAlt),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = app.label.take(1).uppercase(),
                     color = CarColors.TextSecondary,
@@ -249,11 +258,11 @@ private fun AppTile(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Text(
             text = app.label,
-            color = CarColors.TextPrimary,
-            fontSize = 14.sp,
+            color = CarColors.TextPrimary.copy(alpha = 0.92f),
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,
