@@ -1,6 +1,7 @@
 package com.rk3326.carlauncher.ui.overlays
 
 import android.annotation.SuppressLint
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -355,7 +356,9 @@ fun SettingsDialog(
                                     Text(
                                         text = style.labelRu,
                                         color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -503,17 +506,25 @@ private fun YandexOAuthWebViewOverlay(
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    val cookieManager = CookieManager.getInstance()
+                    cookieManager.setAcceptCookie(true)
+                    cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                    var handled = false
+                    fun tryExtract(url: String?): Boolean {
+                        if (handled || url.isNullOrBlank()) return false
+                        val token = extractAccessToken(url) ?: return false
+                        handled = true
+                        onTokenExtracted(token)
+                        return true
+                    }
+
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?,
                         ): Boolean {
-                            val url = request?.url?.toString().orEmpty()
-                            extractAccessToken(url)?.let { token ->
-                                onTokenExtracted(token)
-                                return true
-                            }
-                            return false
+                            return tryExtract(request?.url?.toString())
                         }
 
                         override fun onPageStarted(
@@ -521,7 +532,14 @@ private fun YandexOAuthWebViewOverlay(
                             url: String?,
                             favicon: android.graphics.Bitmap?,
                         ) {
-                            url?.let { extractAccessToken(it)?.let(onTokenExtracted) }
+                            tryExtract(url)
+                        }
+
+                        override fun onPageFinished(
+                            view: WebView?,
+                            url: String?,
+                        ) {
+                            tryExtract(url)
                         }
                     }
                     loadUrl(YANDEX_OAUTH_URL)

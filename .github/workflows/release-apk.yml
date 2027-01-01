@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.1.1'
 
 permissions:
   contents: write
@@ -21,18 +21,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Attach APK to GitHub Release
+      - name: Attach APKs to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          APK_FILE="releases/car-launcher-${TAG}-release.apk"
-          [ -f "$APK_FILE" ] || APK_FILE=$(ls -t releases/*.apk | head -n 1)
-          echo "Using APK: $APK_FILE for tag $TAG"
+          shopt -s nullglob
+          APKS=(releases/car-launcher-"${TAG}"-*.apk)
+          if [ ${#APKS[@]} -eq 0 ]; then
+            APKS=(releases/*.apk)
+          fi
+          echo "Using APKs: ${APKS[*]} for tag $TAG"
+          NOTES="Две раздельные сборки (R8 + shrinkResources, подписаны debug-ключом):
+
+          - **car-launcher-${TAG}-rk3326-armeabi-v7a.apk** — для магнитолы **RK3326** (32-бит Android 11, 1920×720)
+          - **car-launcher-${TAG}-pixel-arm64-v8a.apk** — для **Pixel 9** и современных смартфонов (64-бит, выравнивание 16 КБ / Android 15–18 Beta)"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release upload "$TAG" "${APKS[@]}" --clobber
           else
-            gh release create "$TAG" "$APK_FILE" \
-              --title "$TAG — АвтоЛаунчер RK3326 (armeabi-v7a)" \
-              --notes "Релизный APK (R8 + shrinkResources, строго 32-бит armeabi-v7a, подписан debug-ключом)."
+            gh release create "$TAG" "${APKS[@]}" \
+              --title "$TAG — АвтоЛаунчер (RK3326 + Pixel 9)" \
+              --notes "$NOTES"
           fi

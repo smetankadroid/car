@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
             val locationLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions(),
             ) { result ->
+                viewModel.refreshPermissions()
                 val granted = result.values.any { it }
                 if (granted) {
                     viewModel.onLocationPermissionGranted()
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.refreshPermissions()
         applySystemBars(viewModel.settings.value.fullscreenImmersive)
         viewModel.applyWindowBrightness(window)
     }
@@ -120,6 +122,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun applySystemBars(fullscreen: Boolean) {
         WindowCompat.setDecorFitsSystemWindows(window, !fullscreen)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -127,7 +130,6 @@ class MainActivity : ComponentActivity() {
         if (fullscreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             controller.hide(WindowInsetsCompat.Type.systemBars())
-            @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
                     View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -138,7 +140,6 @@ class MainActivity : ComponentActivity() {
                 )
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
             controller.show(WindowInsetsCompat.Type.systemBars())
         }

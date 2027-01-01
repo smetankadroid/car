@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,6 +122,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
+    private val _permissionRefreshTick = MutableStateFlow(0)
+    val permissionRefreshTick: StateFlow<Int> = _permissionRefreshTick.asStateFlow()
+
     private var trackLoadJob: Job? = null
     private var paletteJob: Job? = null
     private var testAlertJob: Job? = null
@@ -186,32 +190,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeLocationAndSpeedcams() {
         viewModelScope.launch(Dispatchers.Default) {
-            gpsTracker.location.collectLatest { loc ->
-                if (testAlertJob?.isActive == true) return@collectLatest
-                val index = container.speedcamRepository.index.value
-                val currentSettings = _settings.value
+            combine(
+                gpsTracker.location,
+                container.speedcamRepository.index,
+            ) { loc, index -> loc to index }
+                .collectLatest { (loc, index) ->
+                    if (testAlertJob?.isActive == true) return@collectLatest
+                    val currentSettings = _settings.value
 
-                val nearby = index.queryNearby(loc.latitude, loc.longitude, 2000.0)
-                _nearbyCameras.value = nearby.take(25)
+                    val nearby = index.queryNearby(loc.latitude, loc.longitude, 2000.0)
+                    _nearbyCameras.value = nearby.take(25)
 
-                val alert = container.speedcamAlertEngine.evaluate(
-                    index = index,
-                    carLat = loc.latitude,
-                    carLon = loc.longitude,
-                    carBearingDeg = if (loc.speedKmh >= 4) loc.bearingDeg.toDouble() else Double.NaN,
-                    speedKmh = loc.speedKmh,
-                    overspeedThresholdKmh = currentSettings.speedcamOverspeedThresholdKmh,
-                    nowMs = System.currentTimeMillis(),
-                )
-                _activeAlert.value = alert
-                if (alert != null && alert.soundEvent != SpeedcamSoundEvent.NONE) {
-                    container.speedcamSoundPlayer.play(alert.soundEvent, currentSettings.speedcamSoundEnabled)
+                    val alert = container.speedcamAlertEngine.evaluate(
+                        index = index,
+                        carLat = loc.latitude,
+                        carLon = loc.longitude,
+                        carBearingDeg = if (loc.speedKmh >= 4) loc.bearingDeg.toDouble() else Double.NaN,
+                        speedKmh = loc.speedKmh,
+                        overspeedThresholdKmh = currentSettings.speedcamOverspeedThresholdKmh,
+                        nowMs = System.currentTimeMillis(),
+                    )
+                    _activeAlert.value = alert
+                    if (alert != null && alert.soundEvent != SpeedcamSoundEvent.NONE) {
+                        container.speedcamSoundPlayer.play(alert.soundEvent, currentSettings.speedcamSoundEnabled)
+                    }
                 }
-            }
         }
     }
 
+    fun refreshPermissions() {
+        _permissionRefreshTick.value += 1
+    }
+
     fun onLocationPermissionGranted() {
+        refreshPermissions()
         gpsTracker.startRealUpdates()
     }
 
@@ -444,6 +456,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setYandexToken(token: String) {
         viewModelScope.launch { container.preferences.setYandexToken(token) }
+    }
+
+    fun saveAndVerifyYandexToken(token: String) {
+        val trimmed = token.trim()
+        viewModelScope.launch {
+            container.preferences.setYandexToken(trimmed)
+            if (trimmed.isNotEmpty() && trimmed == lastAppliedToken) {
+                val auth = container.musicRepository.applyToken(trimmed)
+                if (auth is AuthState.Authenticated) {
+                    showToast("Вход выполнен: ${auth.displayName}")
+                    loadMyWaveAndPlay(autoPlay = true)
+                } else if (auth is AuthState.Error) {
+                    showToast("Ошибка входа: ${auth.message}")
+                }
+            }
+        }
     }
 
     fun setFullscreen(enabled: Boolean) {

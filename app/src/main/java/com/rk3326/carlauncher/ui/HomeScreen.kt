@@ -1,6 +1,7 @@
 package com.rk3326.carlauncher.ui
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,9 +11,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,32 +73,56 @@ fun HomeScreen(
 
     val apps by viewModel.apps.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
+    val permTick by viewModel.permissionRefreshTick.collectAsStateWithLifecycle()
 
     val isLiked = remember(currentTrack?.id, likedIds) {
         currentTrack?.id?.let { it in likedIds } ?: false
     }
-    val hasLocationPermission = PermissionHelper.hasLocationPermission(context)
+    val hasLocationPermission = remember(permTick) {
+        PermissionHelper.hasLocationPermission(context)
+    }
+    val hasWriteSettings = remember(permTick) {
+        PermissionHelper.hasWriteSettingsPermission(context)
+    }
+    val isDefaultHome = remember(permTick) {
+        PermissionHelper.isDefaultHomeLauncher(context)
+    }
 
     var showBrightness by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = showBrightness || showApps || showLibrary || showSettings) {
+        when {
+            showSettings -> showSettings = false
+            showLibrary -> showLibrary = false
+            showApps -> showApps = false
+            showBrightness -> showBrightness = false
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(CarColors.RootBackground),
     ) {
+        val isPhoneCompact = maxWidth < 1000.dp
         val outerPad = if (maxHeight < 500.dp) 8.dp else 10.dp
-        val gap = if (maxWidth < 1000.dp) 8.dp else 10.dp
+        val gap = if (isPhoneCompact) 8.dp else 10.dp
+
+        val railWeight = if (isPhoneCompact) 0.082f else 0.068f
+        val mapWeight = if (isPhoneCompact) 0.538f else 0.542f
+        val musicWeight = if (isPhoneCompact) 0.380f else 0.390f
 
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.displayCutout)
                 .padding(outerPad),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            // 1. Sleek left dock (~6.8% width)
+            // 1. Sleek left dock (6.8% on RK3326 widescreen, 8.2% on compact phone landscape)
             LeftRail(
                 clockFlow = viewModel.clockState,
                 brightnessLevel = brightnessLevel,
@@ -106,10 +134,10 @@ fun HomeScreen(
                 onToggleLike = { viewModel.toggleLikeCurrent() },
                 onOpenBrightness = { showBrightness = true },
                 onOpenApps = { showApps = true },
-                modifier = Modifier.weight(0.068f),
+                modifier = Modifier.weight(railWeight),
             )
 
-            // 2. Map & Speedcams (~54.2% width)
+            // 2. Map & Speedcams
             MapCard(
                 carLocation = carLocation,
                 hasGpsFix = hasGpsFix,
@@ -119,11 +147,11 @@ fun HomeScreen(
                 mapStyle = settings.mapStyle,
                 onRequestLocationPermission = onRequestLocationPermission,
                 modifier = Modifier
-                    .weight(0.542f)
+                    .weight(mapWeight)
                     .fillMaxHeight(),
             )
 
-            // 3. Yandex Music + Karaoke (~39.0% width)
+            // 3. Yandex Music + Karaoke
             KaraokeMusicCard(
                 track = currentTrack,
                 playbackState = playbackState,
@@ -139,7 +167,7 @@ fun HomeScreen(
                 onToggleKaraoke = { viewModel.toggleKaraokeEnabled() },
                 onSeek = { pos -> viewModel.seekTo(pos) },
                 modifier = Modifier
-                    .weight(0.390f)
+                    .weight(musicWeight)
                     .fillMaxHeight(),
             )
         }
@@ -149,7 +177,7 @@ fun HomeScreen(
             BrightnessPopup(
                 brightnessLevel = brightnessLevel,
                 mcuDimEnabled = mcuDimEnabled,
-                hasWriteSettings = PermissionHelper.hasWriteSettingsPermission(context),
+                hasWriteSettings = hasWriteSettings,
                 onChangeBrightness = { level ->
                     viewModel.setBrightness(level, activity?.window)
                 },
@@ -196,10 +224,10 @@ fun HomeScreen(
                 authState = authState,
                 speedcamInfo = speedcamInfo,
                 showBackButton = settings.fullscreenImmersive,
-                hasLocationPermission = PermissionHelper.hasLocationPermission(context),
-                hasWriteSettings = PermissionHelper.hasWriteSettingsPermission(context),
-                isDefaultHome = PermissionHelper.isDefaultHomeLauncher(context),
-                onSaveToken = { token -> viewModel.setYandexToken(token) },
+                hasLocationPermission = hasLocationPermission,
+                hasWriteSettings = hasWriteSettings,
+                isDefaultHome = isDefaultHome,
+                onSaveToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
                 onLogoutYandex = { viewModel.setYandexToken("") },
                 onPickSpeedcamFile = onPickSpeedcamFile,
                 onResetSpeedcamDemo = { viewModel.resetSpeedcamToDemo() },
