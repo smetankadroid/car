@@ -1,7 +1,6 @@
 package com.rk3326.carlauncher.ui
 
 import android.app.Application
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -20,6 +19,11 @@ import com.rk3326.carlauncher.core.audio.PlaybackState
 import com.rk3326.carlauncher.core.lyrics.LrcDocument
 import com.rk3326.carlauncher.core.map.CarLocation
 import com.rk3326.carlauncher.core.map.GpsLocationTracker
+import com.rk3326.carlauncher.core.navigation.ActiveNavigationState
+import com.rk3326.carlauncher.core.navigation.NavigationRoute
+import com.rk3326.carlauncher.core.navigation.NavigationTracker
+import com.rk3326.carlauncher.core.navigation.PickedMapPoint
+import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.DirectionType
 import com.rk3326.carlauncher.core.speedcam.Speedcam
@@ -49,6 +53,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as CarLauncherApp
@@ -107,6 +112,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _nearbyCameras = MutableStateFlow<List<Speedcam>>(emptyList())
     val nearbyCameras: StateFlow<List<Speedcam>> = _nearbyCameras.asStateFlow()
 
+    // Navigation state
+    private val _pickedPoint = MutableStateFlow<PickedMapPoint?>(null)
+    val pickedPoint: StateFlow<PickedMapPoint?> = _pickedPoint.asStateFlow()
+
+    private val _activeNavigation = MutableStateFlow<ActiveNavigationState?>(null)
+    val activeNavigation: StateFlow<ActiveNavigationState?> = _activeNavigation.asStateFlow()
+
+    private val _isRouting = MutableStateFlow(false)
+    val isRouting: StateFlow<Boolean> = _isRouting.asStateFlow()
+
+    private val _placeResults = MutableStateFlow<List<PlaceSearchResult>>(emptyList())
+    val placeResults: StateFlow<List<PlaceSearchResult>> = _placeResults.asStateFlow()
+
+    private val _isSearchingPlaces = MutableStateFlow(false)
+    val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces.asStateFlow()
+
+    private var activeRoute: NavigationRoute? = null
+    private var lastRerouteAttemptMs: Long = 0L
+
     private val _playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
     val playlists: StateFlow<List<PlaylistSummary>> = _playlists.asStateFlow()
 
@@ -128,6 +152,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var trackLoadJob: Job? = null
     private var paletteJob: Job? = null
     private var testAlertJob: Job? = null
+    private var routeJob: Job? = null
     private var lastAppliedToken: String? = null
 
     init {
@@ -195,8 +220,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 container.speedcamRepository.index,
             ) { loc, index -> loc to index }
                 .collectLatest { (loc, index) ->
-                    if (testAlertJob?.isActive == true) return@collectLatest
                     val currentSettings = _settings.value
+
+                    // Update active navigation guidance
+                    val route = activeRoute
+                    if (route != null) {
+                        val eval = NavigationTracker.evaluate(
+                            route = route,
+                            carLat = loc.latitude,
+                            carLon = loc.longitude,
+                            isRerouting = _isRouting.value,
+                        )
+                        if (eval.state.hasArrived) {
+                            activeRoute = null
+                            _activeNavigation.value = null
+                            gpsTracker.setDemoNavigationGeometry(null)
+                            showToast("Вы прибыли в пункт назначения")
+                        } else {
+                            _activeNavigation.value = eval.state
+                            val now = System.currentTimeMillis()
+                            if (eval.isOffRoute && !_isRouting.value && now - lastRerouteAttemptMs > 10_000L) {
+                                lastRerouteAttemptMs = now
+                                buildRouteTo(route.destLat, route.destLon, route.destinationName, isReroute = true)
+                            }
+                        }
+                    }
+
+                    if (testAlertJob?.isActive == true) return@collectLatest
 
                     val nearby = index.queryNearby(loc.latitude, loc.longitude, 2000.0)
                     _nearbyCameras.value = nearby.take(25)
@@ -215,6 +265,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         container.speedcamSoundPlayer.play(alert.soundEvent, currentSettings.speedcamSoundEnabled)
                     }
                 }
+        }
+    }
+
+    // Navigation actions
+    fun onMapTapped(lat: Double, lon: Double) {
+        val label = String.format(Locale.US, "%.4f, %.4f", lat, lon)
+        _pickedPoint.value = PickedMapPoint(lat = lat, lon = lon, label = label)
+    }
+
+    fun dismissPickedPoint() {
+        _pickedPoint.value = null
+    }
+
+    fun startNavigationTo(lat: Double, lon: Double, label: String) {
+        _pickedPoint.value = null
+        lastRerouteAttemptMs = System.currentTimeMillis()
+        buildRouteTo(lat, lon, label, isReroute = false)
+    }
+
+    fun cancelNavigation() {
+        routeJob?.cancel()
+        activeRoute = null
+        _activeNavigation.value = null
+        _pickedPoint.value = null
+        _isRouting.value = false
+        gpsTracker.setDemoNavigationGeometry(null)
+    }
+
+    fun searchPlaces(query: String) {
+        val loc = carLocation.value
+        viewModelScope.launch {
+            _isSearchingPlaces.value = true
+            container.routingClient.searchPlaces(query, loc.latitude, loc.longitude).fold(
+                onSuccess = { _placeResults.value = it },
+                onFailure = { err ->
+                    _placeResults.value = emptyList()
+                    showToast("Ошибка поиска: ${err.message}")
+                },
+            )
+            _isSearchingPlaces.value = false
+        }
+    }
+
+    private fun buildRouteTo(lat: Double, lon: Double, label: String, isReroute: Boolean) {
+        val loc = carLocation.value
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            _isRouting.value = true
+            container.routingClient.fetchDrivingRoute(
+                fromLat = loc.latitude,
+                fromLon = loc.longitude,
+                toLat = lat,
+                toLon = lon,
+                destinationName = label,
+            ).fold(
+                onSuccess = { route ->
+                    activeRoute = route
+                    val eval = NavigationTracker.evaluate(route, loc.latitude, loc.longitude, isRerouting = false)
+                    _activeNavigation.value = eval.state
+                    if (_settings.value.demoGpsEnabled) {
+                        gpsTracker.setDemoNavigationGeometry(route.geometry)
+                    }
+                    if (!isReroute) {
+                        showToast("Маршрут построен: $label")
+                    }
+                },
+                onFailure = { err ->
+                    if (!isReroute) {
+                        showToast("Не удалось построить маршрут: ${err.message}")
+                    }
+                },
+            )
+            _isRouting.value = false
         }
     }
 
@@ -318,7 +441,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         trackLoadJob?.cancel()
         trackLoadJob = viewModelScope.launch {
-            // Load lyrics concurrently so karaoke appears fast
             launch {
                 val doc = container.lyricsRepository.loadLyrics(
                     trackId = track.id,
@@ -491,7 +613,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDemoGpsEnabled(enabled: Boolean) {
-        viewModelScope.launch { container.preferences.setDemoGpsEnabled(enabled) }
+        viewModelScope.launch {
+            container.preferences.setDemoGpsEnabled(enabled)
+            if (!enabled) gpsTracker.setDemoNavigationGeometry(null)
+        }
     }
 
     fun toggleKaraokeEnabled() {

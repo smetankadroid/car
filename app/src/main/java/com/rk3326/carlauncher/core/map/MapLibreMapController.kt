@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.util.LruCache
+import com.rk3326.carlauncher.core.navigation.NavigationRoute
+import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.speedcam.Speedcam
 import com.rk3326.carlauncher.core.system.MapStylePref
 import okhttp3.OkHttpClient
@@ -21,12 +23,14 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.module.http.HttpRequestUtil
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import java.util.concurrent.TimeUnit
 
@@ -34,15 +38,15 @@ import java.util.concurrent.TimeUnit
  * Low-overhead 2D MapLibre Native implementation optimized for RK3326 / Mali-G31:
  * - Strictly `SurfaceView` (`textureMode(false)`).
  * - Strictly 2D (`tilt = 0`, tilt gestures disabled, pitch clamped to `0.0`).
- * - Default: OpenFreeMap Dark 2D vector style (zero API key, zero 3D extrusions, upright Cyrillic labels).
- * - Automatic fallback to ArcGIS Dark Gray Canvas raster if the remote style fails to load.
- * - Optional OSM Day raster style.
- * - Pooled GeoJsonSource markers for the car puck and nearby speedcams (max 25 within 2 km).
+ * - Default: OpenFreeMap Dark 2D vector style with automatic fallback to ArcGIS Dark Gray raster.
+ * - Supports OSRM route line rendering, picked destination pin, and tap/long-press picking.
  */
 class MapLibreMapController(
     private val context: Context,
     initialStyle: MapStylePref = MapStylePref.DARK_AUTO,
     private val onFollowStateChanged: (CameraFollowMode, Boolean) -> Unit = { _, _ -> },
+    private val onMapTap: (Double, Double) -> Unit = { _, _ -> },
+    private val onMapLongPress: (Double, Double) -> Unit = { _, _ -> },
 ) : MapController {
 
     private var map: MapLibreMap? = null
@@ -52,6 +56,8 @@ class MapLibreMapController(
 
     private var lastCarLocation: CarLocation? = null
     private var lastSpeedcams: List<Speedcam> = emptyList()
+    private var lastRoute: NavigationRoute? = null
+    private var lastPickedPoint: PickedMapPoint? = null
 
     private val speedSignCache = LruCache<Int, Bitmap>(16)
 
@@ -112,6 +118,16 @@ class MapLibreMapController(
                 }
             }
 
+            libreMap.addOnMapClickListener { latLng ->
+                onMapTap(latLng.latitude, latLng.longitude)
+                true
+            }
+
+            libreMap.addOnMapLongClickListener { latLng ->
+                onMapLongPress(latLng.latitude, latLng.longitude)
+                true
+            }
+
             applyStyle(currentStylePref)
         }
     }
@@ -169,6 +185,47 @@ class MapLibreMapController(
         source.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
+    override fun updateRoute(route: NavigationRoute?) {
+        lastRoute = route
+        if (!styleLoaded) return
+        val style = map?.style ?: return
+
+        val routeSource = style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID)
+        if (routeSource != null) {
+            if (route != null && route.geometry.size >= 2) {
+                val points = route.geometry.map { Point.fromLngLat(it.lon, it.lat) }
+                routeSource.setGeoJson(LineString.fromLngLats(points))
+            } else {
+                routeSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            }
+        }
+        renderDestinationPin(style)
+    }
+
+    override fun updatePickedPoint(point: PickedMapPoint?) {
+        lastPickedPoint = point
+        if (!styleLoaded) return
+        val style = map?.style ?: return
+        renderDestinationPin(style)
+    }
+
+    private fun renderDestinationPin(style: Style) {
+        val destSource = style.getSourceAs<GeoJsonSource>(DEST_SOURCE_ID) ?: return
+        val route = lastRoute
+        val picked = lastPickedPoint
+        when {
+            route != null -> {
+                destSource.setGeoJson(Point.fromLngLat(route.destLon, route.destLat))
+            }
+            picked != null -> {
+                destSource.setGeoJson(Point.fromLngLat(picked.lon, picked.lat))
+            }
+            else -> {
+                destSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            }
+        }
+    }
+
     override fun recenter() {
         isCenteredOnCar = true
         onFollowStateChanged(followMode, true)
@@ -222,10 +279,44 @@ class MapLibreMapController(
         }
         libreMap.setStyle(styleBuilder) { style ->
             style.addImage(CAR_ICON_ID, createCarPuckBitmap())
+            style.addImage(DEST_PIN_ICON_ID, createDestinationPinBitmap())
             ensureSpeedSignImage(style, 0)
             ensureSpeedSignImage(style, 40)
             ensureSpeedSignImage(style, 60)
             ensureSpeedSignImage(style, 80)
+
+            // Route line below speedcams & car puck
+            style.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
+            style.addLayer(
+                LineLayer(ROUTE_CASING_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+                    PropertyFactory.lineColor("#0A223D"),
+                    PropertyFactory.lineWidth(10.5f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    PropertyFactory.lineOpacity(0.9f),
+                ),
+            )
+            style.addLayer(
+                LineLayer(ROUTE_LINE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+                    PropertyFactory.lineColor("#38B6FF"),
+                    PropertyFactory.lineWidth(6.5f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    PropertyFactory.lineOpacity(0.98f),
+                ),
+            )
+
+            // Destination / picked pin
+            style.addSource(GeoJsonSource(DEST_SOURCE_ID))
+            style.addLayer(
+                SymbolLayer(DEST_LAYER_ID, DEST_SOURCE_ID).withProperties(
+                    PropertyFactory.iconImage(DEST_PIN_ICON_ID),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    PropertyFactory.iconSize(1.0f),
+                ),
+            )
 
             style.addSource(GeoJsonSource(SPEEDCAM_SOURCE_ID))
             style.addLayer(
@@ -252,6 +343,8 @@ class MapLibreMapController(
             styleLoaded = true
             lastCarLocation?.let { updateCarLocation(it, animate = false) }
             updateVisibleSpeedcams(lastSpeedcams)
+            updateRoute(lastRoute)
+            updatePickedPoint(lastPickedPoint)
         }
     }
 
@@ -299,6 +392,41 @@ class MapLibreMapController(
         return bmp
     }
 
+    private fun createDestinationPinBitmap(): Bitmap {
+        val w = 52
+        val h = 64
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val pinPath = Path().apply {
+            moveTo(26f, 60f)
+            cubicTo(12f, 42f, 6f, 32f, 6f, 22f)
+            cubicTo(6f, 10f, 15f, 2f, 26f, 2f)
+            cubicTo(37f, 2f, 46f, 10f, 46f, 22f)
+            cubicTo(46f, 32f, 40f, 42f, 26f, 60f)
+            close()
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 77, 79)
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(pinPath, fillPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        canvas.drawPath(pinPath, borderPaint)
+
+        val innerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(26f, 22f, 8f, innerDot)
+        return bmp
+    }
+
     private fun createSpeedSignBitmap(speedLimit: Int): Bitmap {
         val size = 48
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -332,12 +460,18 @@ class MapLibreMapController(
     companion object {
         private const val DEFAULT_ZOOM = 15.2
         private const val MAX_RENDERED_CAMERAS = 25
+        private const val ROUTE_SOURCE_ID = "route-source"
+        private const val ROUTE_CASING_LAYER_ID = "route-casing-layer"
+        private const val ROUTE_LINE_LAYER_ID = "route-line-layer"
+        private const val DEST_SOURCE_ID = "dest-source"
+        private const val DEST_LAYER_ID = "dest-layer"
+        private const val DEST_PIN_ICON_ID = "dest-pin-icon"
         private const val CAR_SOURCE_ID = "car-source"
         private const val CAR_LAYER_ID = "car-layer"
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
-        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.1 (Android; MapLibre)"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.2 (Android; MapLibre)"
         private const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 
         @Volatile
@@ -362,7 +496,6 @@ class MapLibreMapController(
             }
         }
 
-        // ArcGIS Dark Gray Canvas uses {z}/{y}/{x} tile ordering (no API key required)
         private const val DARK_RASTER_STYLE_JSON = """
             {
               "version": 8,

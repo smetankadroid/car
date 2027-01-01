@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -67,9 +69,9 @@ import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 import java.util.Locale
 
 /**
- * Right main card:
- * Karaoke (synchronized LRC) is ENABLED by default with large, high-contrast automotive typography.
- * Automatically scales cleanly for compact phone landscape (< 460dp height) while preserving RK3326 sizes.
+ * Right main card with two crisp modes:
+ * 1. Karaoke mode (compact top header + live auto-scrolling LRC powered by rememberUpdatedState).
+ * 2. Cover showcase mode (single large rounded artwork + centered title/artist, NO duplicate header, NO clutter text).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -94,14 +96,10 @@ fun KaraokeMusicCard(
         val cardCorner = if (compact) 24.dp else 28.dp
         val hPad = if (compact) 12.dp else 16.dp
         val vPad = if (compact) 10.dp else 14.dp
-        val coverSize = if (compact) 46.dp else 62.dp
-        val titleSize = if (compact) 17.sp else 22.sp
-        val artistSize = if (compact) 13.sp else 16.sp
         val headerBtnSize = if (compact) 42.dp else 48.dp
         val headerIconSize = if (compact) 20.dp else 24.dp
         val seekHeight = if (compact) 36.dp else 48.dp
         val timerSize = if (compact) 13.sp else 16.sp
-        val sourceSize = if (compact) 11.sp else 13.sp
         val strokeDp = if (compact) 4.5.dp else 5.5.dp
 
         val waveStroke = remember(density, strokeDp) {
@@ -112,11 +110,14 @@ fun KaraokeMusicCard(
         val cardGradient = remember(trackColors.musicCardElevated, trackColors.musicCardBg) {
             Brush.verticalGradient(
                 listOf(
-                    trackColors.musicCardElevated.copy(alpha = 0.55f),
+                    trackColors.musicCardElevated.copy(alpha = 0.58f),
                     trackColors.musicCardBg,
                 ),
             )
         }
+
+        val hasLyrics = lyricsDoc.lines.isNotEmpty()
+        val showLyricsMode = karaokeEnabled && hasLyrics
 
         Column(
             modifier = Modifier
@@ -126,128 +127,59 @@ fun KaraokeMusicCard(
                 .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(cardCorner))
                 .padding(horizontal = hPad, vertical = vPad),
         ) {
-            // Top header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(if (compact) 16.dp else 20.dp))
-                    .background(trackColors.musicCardElevated.copy(alpha = 0.72f))
-                    .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(if (compact) 16.dp else 20.dp))
-                    .clickable(onClick = onOpenLibrary)
-                    .padding(if (compact) 8.dp else 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TrackCoverArt(
-                    track = track,
-                    modifier = Modifier
-                        .size(coverSize)
-                        .clip(RoundedCornerShape(if (compact) 12.dp else 16.dp)),
-                )
-                Spacer(modifier = Modifier.width(if (compact) 10.dp else 14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track?.title ?: "Нет трека",
-                        color = CarColors.TextPrimary,
-                        fontSize = titleSize,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(if (compact) 1.dp else 2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = track?.artist ?: "Откройте библиотеку",
-                            color = CarColors.TextSecondary,
-                            fontSize = artistSize,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (isDemoMode) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "ДЕМО",
-                                color = trackColors.onAccent,
-                                fontSize = if (compact) 10.sp else 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(trackColors.accent)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(headerBtnSize)
-                        .clip(RoundedCornerShape(if (compact) 13.dp else 16.dp))
-                        .background(if (karaokeEnabled) trackColors.accent.copy(alpha = 0.22f) else Color(0x14FFFFFF))
-                        .clickable(onClick = onToggleKaraoke),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (karaokeEnabled) Icons.Rounded.Lyrics else Icons.Rounded.Album,
-                        contentDescription = "Переключить караоке",
-                        tint = if (karaokeEnabled) trackColors.accent else CarColors.TextSecondary,
-                        modifier = Modifier.size(headerIconSize),
-                    )
-                }
-                Spacer(modifier = Modifier.width(5.dp))
-                Box(
-                    modifier = Modifier
-                        .size(headerBtnSize)
-                        .clip(RoundedCornerShape(if (compact) 13.dp else 16.dp))
-                        .background(Color(0x14FFFFFF))
-                        .clickable(onClick = onOpenLibrary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LibraryMusic,
-                        contentDescription = "Библиотека и Моя волна",
-                        tint = CarColors.TextSecondary,
-                        modifier = Modifier.size(headerIconSize),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (compact) 6.dp else 10.dp))
-
-            // Center karaoke area
-            val showLyrics = karaokeEnabled && lyricsDoc.lines.isNotEmpty()
+            // Switch cleanly between Karaoke layout and Cover Showcase layout (no duplicate artwork)
             Crossfade(
-                targetState = showLyrics,
-                animationSpec = tween(280),
-                label = "lyricsCoverSwitch",
+                targetState = showLyricsMode,
+                animationSpec = tween(260),
+                label = "musicCardMode",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) { displayLyrics ->
                 if (displayLyrics) {
-                    SyncedLyricsView(
-                        lyricsDoc = lyricsDoc,
-                        compact = compact,
-                        fadeColor = trackColors.musicCardBg,
-                        positionMsProvider = { playbackState.positionMs },
-                        onLineTap = onSeek,
-                    )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Compact header with mini cover in karaoke mode
+                        KaraokeCompactHeader(
+                            track = track,
+                            compact = compact,
+                            isDemoMode = isDemoMode,
+                            karaokeEnabled = karaokeEnabled,
+                            headerBtnSize = headerBtnSize,
+                            headerIconSize = headerIconSize,
+                            onOpenLibrary = onOpenLibrary,
+                            onToggleKaraoke = onToggleKaraoke,
+                        )
+                        Spacer(modifier = Modifier.height(if (compact) 6.dp else 10.dp))
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            SyncedLyricsView(
+                                lyricsDoc = lyricsDoc,
+                                positionMs = playbackState.positionMs,
+                                compact = compact,
+                                fadeColor = trackColors.musicCardBg,
+                                onLineTap = onSeek,
+                            )
+                        }
+                    }
                 } else {
-                    FallbackCoverView(
+                    // Clean Cover Showcase mode: single hero cover + centered title/artist + top-right icon pill
+                    CoverShowcaseView(
                         track = track,
-                        statusText = when {
-                            isLyricsLoading && karaokeEnabled -> "Поиск текста…"
-                            !karaokeEnabled -> "Режим обложки"
-                            else -> "Текст не найден"
-                        },
+                        compact = compact,
+                        isDemoMode = isDemoMode,
+                        hasLyrics = hasLyrics,
+                        isLyricsLoading = isLyricsLoading,
+                        karaokeEnabled = karaokeEnabled,
+                        headerBtnSize = headerBtnSize,
+                        headerIconSize = headerIconSize,
+                        onOpenLibrary = onOpenLibrary,
+                        onToggleKaraoke = onToggleKaraoke,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(if (compact) 4.dp else 8.dp))
+            Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
 
-            // Bottom wavy seek bar + tabular timers
+            // Bottom wavy seek bar + clean timers (no LRCLIB / source clutter)
             val durationMs = playbackState.durationMs.coerceAtLeast(1L)
             val fraction = (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
@@ -307,24 +239,13 @@ fun KaraokeMusicCard(
                         Text(
                             text = playbackState.errorMessage,
                             color = CarColors.OverspeedRed,
-                            fontSize = sourceSize,
+                            fontSize = if (compact) 11.sp else 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp),
                             textAlign = TextAlign.Center,
-                        )
-                    } else if (lyricsDoc.source != "none" && karaokeEnabled) {
-                        Text(
-                            text = when (lyricsDoc.source) {
-                                "yandex" -> "Яндекс LRC"
-                                "lrclib" -> "LRCLIB"
-                                "cache" -> "Кэш LRC"
-                                "demo" -> "Демо LRC"
-                                else -> "LRC"
-                            },
-                            color = trackColors.accent.copy(alpha = 0.8f),
-                            fontSize = sourceSize,
-                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                     Text(
@@ -341,20 +262,253 @@ fun KaraokeMusicCard(
 }
 
 @Composable
+private fun KaraokeCompactHeader(
+    track: Track?,
+    compact: Boolean,
+    isDemoMode: Boolean,
+    karaokeEnabled: Boolean,
+    headerBtnSize: Dp,
+    headerIconSize: Dp,
+    onOpenLibrary: () -> Unit,
+    onToggleKaraoke: () -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    val coverSize = if (compact) 46.dp else 62.dp
+    val titleSize = if (compact) 17.sp else 22.sp
+    val artistSize = if (compact) 13.sp else 16.sp
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(if (compact) 16.dp else 20.dp))
+            .background(trackColors.musicCardElevated.copy(alpha = 0.72f))
+            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(if (compact) 16.dp else 20.dp))
+            .clickable(onClick = onOpenLibrary)
+            .padding(if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TrackCoverArt(
+            track = track,
+            modifier = Modifier
+                .size(coverSize)
+                .clip(RoundedCornerShape(if (compact) 12.dp else 16.dp)),
+        )
+        Spacer(modifier = Modifier.width(if (compact) 10.dp else 14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track?.title ?: "Нет трека",
+                color = CarColors.TextPrimary,
+                fontSize = titleSize,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(if (compact) 1.dp else 2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = track?.artist ?: "Откройте библиотеку",
+                    color = CarColors.TextSecondary,
+                    fontSize = artistSize,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isDemoMode) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "ДЕМО",
+                        color = trackColors.onAccent,
+                        fontSize = if (compact) 10.sp else 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(trackColors.accent)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        HeaderActionButton(
+            active = karaokeEnabled,
+            btnSize = headerBtnSize,
+            iconSize = headerIconSize,
+            onClick = onToggleKaraoke,
+            isKaraokeButton = true,
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        HeaderActionButton(
+            active = false,
+            btnSize = headerBtnSize,
+            iconSize = headerIconSize,
+            onClick = onOpenLibrary,
+            isKaraokeButton = false,
+        )
+    }
+}
+
+@Composable
+private fun CoverShowcaseView(
+    track: Track?,
+    compact: Boolean,
+    isDemoMode: Boolean,
+    hasLyrics: Boolean,
+    isLyricsLoading: Boolean,
+    karaokeEnabled: Boolean,
+    headerBtnSize: Dp,
+    headerIconSize: Dp,
+    onOpenLibrary: () -> Unit,
+    onToggleKaraoke: () -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    val coverCorner = if (compact) 22.dp else 26.dp
+    val titleSize = if (compact) 19.sp else 25.sp
+    val artistSize = if (compact) 14.sp else 17.sp
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = if (compact) 4.dp else 8.dp, bottom = if (compact) 4.dp else 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            // Single hero album cover
+            TrackCoverArt(
+                track = track,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(horizontal = if (compact) 16.dp else 20.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(coverCorner))
+                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(coverCorner))
+                    .clickable(onClick = onOpenLibrary),
+            )
+
+            Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
+
+            // Track title & artist centered cleanly under the artwork
+            Text(
+                text = track?.title ?: "Нет трека",
+                color = CarColors.TextPrimary,
+                fontSize = titleSize,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .clickable(onClick = onOpenLibrary),
+            )
+            Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    text = track?.artist ?: "Откройте библиотеку",
+                    color = CarColors.TextSecondary,
+                    fontSize = artistSize,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isDemoMode) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "ДЕМО",
+                        color = trackColors.onAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(trackColors.accent)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+
+        // Minimal floating top-right controls pill (no duplicate cover or status text)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .clip(RoundedCornerShape(if (compact) 15.dp else 18.dp))
+                .background(Color(0x990D121B))
+                .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(if (compact) 15.dp else 18.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            HeaderActionButton(
+                active = karaokeEnabled && (hasLyrics || isLyricsLoading),
+                btnSize = headerBtnSize - 4.dp,
+                iconSize = headerIconSize,
+                onClick = onToggleKaraoke,
+                isKaraokeButton = true,
+            )
+            HeaderActionButton(
+                active = false,
+                btnSize = headerBtnSize - 4.dp,
+                iconSize = headerIconSize,
+                onClick = onOpenLibrary,
+                isKaraokeButton = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderActionButton(
+    active: Boolean,
+    btnSize: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+    isKaraokeButton: Boolean,
+) {
+    val trackColors = LocalTrackColors.current
+    Box(
+        modifier = Modifier
+            .size(btnSize)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) trackColors.accent.copy(alpha = 0.24f) else Color(0x14FFFFFF))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (isKaraokeButton) {
+                if (active) Icons.Rounded.Lyrics else Icons.Rounded.Album
+            } else {
+                Icons.Rounded.LibraryMusic
+            },
+            contentDescription = if (isKaraokeButton) "Переключить караоке" else "Библиотека и Моя волна",
+            tint = if (active) trackColors.accent else CarColors.TextSecondary,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
 private fun SyncedLyricsView(
     lyricsDoc: LrcDocument,
+    positionMs: Long,
     compact: Boolean,
     fadeColor: Color,
-    positionMsProvider: () -> Long,
     onLineTap: (Long) -> Unit,
 ) {
     val trackColors = LocalTrackColors.current
     val listState = rememberLazyListState()
+    // BUG FIX: rememberUpdatedState lets derivedStateOf react to every playback tick!
+    val livePositionMs by rememberUpdatedState(positionMs)
 
     val activeIndex by remember(lyricsDoc) {
         derivedStateOf {
-            if (!lyricsDoc.isSynced) 0
-            else LrcParser.findActiveLineIndex(lyricsDoc.lines, positionMsProvider())
+            if (!lyricsDoc.isSynced) -1
+            else LrcParser.findActiveLineIndex(lyricsDoc.lines, livePositionMs)
         }
     }
 
@@ -390,21 +544,25 @@ private fun SyncedLyricsView(
                 val isPast = lyricsDoc.isSynced && activeIndex >= 0 && index < activeIndex
 
                 val textColor = when {
+                    !lyricsDoc.isSynced -> Color(0xDCE6EDF8)
                     isActive -> Color.White
                     isPast -> Color(0x5CA2AEC2)
                     else -> Color(0xBDE6EDF8)
                 }
                 val fontSize = when {
+                    !lyricsDoc.isSynced -> upcomingSize
                     isActive -> activeSize
                     isPast -> pastSize
                     else -> upcomingSize
                 }
                 val lineHeight = when {
+                    !lyricsDoc.isSynced -> upcomingLineH
                     isActive -> activeLineH
                     isPast -> pastLineH
                     else -> upcomingLineH
                 }
                 val fontWeight = when {
+                    !lyricsDoc.isSynced -> FontWeight.Medium
                     isActive -> FontWeight.ExtraBold
                     isPast -> FontWeight.Medium
                     else -> FontWeight.SemiBold
@@ -415,8 +573,8 @@ private fun SyncedLyricsView(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(if (compact) 14.dp else 18.dp))
                         .background(if (isActive) trackColors.accent.copy(alpha = 0.18f) else Color.Transparent)
-                        .clickable {
-                            if (lyricsDoc.isSynced) onLineTap(line.timeMs)
+                        .clickable(enabled = lyricsDoc.isSynced) {
+                            onLineTap(line.timeMs)
                         }
                         .padding(
                             horizontal = if (isActive) 10.dp else 8.dp,
@@ -469,34 +627,6 @@ private fun SyncedLyricsView(
                         listOf(Color.Transparent, fadeColor.copy(alpha = 0.90f)),
                     ),
                 ),
-        )
-    }
-}
-
-@Composable
-private fun FallbackCoverView(
-    track: Track?,
-    statusText: String,
-) {
-    val trackColors = LocalTrackColors.current
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        TrackCoverArt(
-            track = track,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(vertical = 12.dp)
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(24.dp)),
-        )
-        Text(
-            text = statusText,
-            color = trackColors.accent.copy(alpha = 0.85f),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
         )
     }
 }

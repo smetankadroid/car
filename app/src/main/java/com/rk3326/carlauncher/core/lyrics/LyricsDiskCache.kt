@@ -58,7 +58,7 @@ class LyricsDiskCache(
         private const val HEX_CHARS = "0123456789abcdef"
 
         fun makeKey(artist: String, title: String, durationSec: Int): String {
-            return "${artist.trim().lowercase()}|${title.trim().lowercase()}|$durationSec"
+            return "v2|${artist.trim().lowercase()}|${title.trim().lowercase()}|$durationSec"
         }
     }
 }

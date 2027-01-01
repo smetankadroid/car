@@ -4,6 +4,7 @@ import android.app.Application
 import com.rk3326.carlauncher.core.lyrics.LrcLibClient
 import com.rk3326.carlauncher.core.lyrics.LyricsDiskCache
 import com.rk3326.carlauncher.core.lyrics.LyricsRepository
+import com.rk3326.carlauncher.core.navigation.RoutingClient
 import com.rk3326.carlauncher.core.speedcam.SpeedcamAlertEngine
 import com.rk3326.carlauncher.core.speedcam.SpeedcamRepository
 import com.rk3326.carlauncher.core.speedcam.SpeedcamSoundPlayer
@@ -37,6 +38,8 @@ class AppContainer(app: Application) {
     val lyricsDiskCache = LyricsDiskCache(File(app.filesDir, "lyrics_cache"), maxEntries = 200)
     val lrcLibClient = LrcLibClient(httpClient)
     val lyricsRepository = LyricsRepository(lyricsDiskCache, lrcLibClient)
+
+    val routingClient = RoutingClient(httpClient)
 
     val speedcamRepository = SpeedcamRepository(app)
     val speedcamAlertEngine = SpeedcamAlertEngine()

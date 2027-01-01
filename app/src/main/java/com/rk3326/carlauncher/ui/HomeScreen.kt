@@ -41,6 +41,7 @@ import com.rk3326.carlauncher.ui.components.MapCard
 import com.rk3326.carlauncher.ui.overlays.AppsSheet
 import com.rk3326.carlauncher.ui.overlays.BrightnessPopup
 import com.rk3326.carlauncher.ui.overlays.LibrarySheet
+import com.rk3326.carlauncher.ui.overlays.PlaceSearchSheet
 import com.rk3326.carlauncher.ui.overlays.SettingsDialog
 import com.rk3326.carlauncher.ui.theme.CarColors
 
@@ -71,6 +72,12 @@ fun HomeScreen(
     val activeAlert by viewModel.activeAlert.collectAsStateWithLifecycle()
     val speedcamInfo by viewModel.speedcamInfo.collectAsStateWithLifecycle()
 
+    val pickedPoint by viewModel.pickedPoint.collectAsStateWithLifecycle()
+    val activeNavigation by viewModel.activeNavigation.collectAsStateWithLifecycle()
+    val isRouting by viewModel.isRouting.collectAsStateWithLifecycle()
+    val placeResults by viewModel.placeResults.collectAsStateWithLifecycle()
+    val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
+
     val apps by viewModel.apps.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val permTick by viewModel.permissionRefreshTick.collectAsStateWithLifecycle()
@@ -92,10 +99,12 @@ fun HomeScreen(
     var showApps by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showPlaceSearch by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showBrightness || showApps || showLibrary || showSettings) {
+    BackHandler(enabled = showBrightness || showApps || showLibrary || showSettings || showPlaceSearch) {
         when {
             showSettings -> showSettings = false
+            showPlaceSearch -> showPlaceSearch = false
             showLibrary -> showLibrary = false
             showApps -> showApps = false
             showBrightness -> showBrightness = false
@@ -122,7 +131,7 @@ fun HomeScreen(
                 .padding(outerPad),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            // 1. Sleek left dock (6.8% on RK3326 widescreen, 8.2% on compact phone landscape)
+            // 1. Sleek left dock
             LeftRail(
                 clockFlow = viewModel.clockState,
                 brightnessLevel = brightnessLevel,
@@ -137,21 +146,29 @@ fun HomeScreen(
                 modifier = Modifier.weight(railWeight),
             )
 
-            // 2. Map & Speedcams
+            // 2. Map, Speedcams & Turn-by-Turn Navigation
             MapCard(
                 carLocation = carLocation,
                 hasGpsFix = hasGpsFix,
                 hasLocationPermission = hasLocationPermission,
                 nearbyCameras = nearbyCameras,
                 activeAlert = activeAlert,
+                pickedPoint = pickedPoint,
+                activeNavigation = activeNavigation,
+                isRouting = isRouting,
                 mapStyle = settings.mapStyle,
                 onRequestLocationPermission = onRequestLocationPermission,
+                onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
+                onStartNavigation = { lat, lon, label -> viewModel.startNavigationTo(lat, lon, label) },
+                onDismissPickedPoint = { viewModel.dismissPickedPoint() },
+                onCancelNavigation = { viewModel.cancelNavigation() },
+                onOpenSearch = { showPlaceSearch = true },
                 modifier = Modifier
                     .weight(mapWeight)
                     .fillMaxHeight(),
             )
 
-            // 3. Yandex Music + Karaoke
+            // 3. Yandex Music + Live Karaoke / Cover Showcase
             KaraokeMusicCard(
                 track = currentTrack,
                 playbackState = playbackState,
@@ -186,6 +203,20 @@ fun HomeScreen(
                 },
                 onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
                 onDismiss = { showBrightness = false },
+            )
+        }
+
+        if (showPlaceSearch) {
+            PlaceSearchSheet(
+                results = placeResults,
+                isSearching = isSearchingPlaces,
+                showBackButton = settings.fullscreenImmersive,
+                onSearch = { query -> viewModel.searchPlaces(query) },
+                onSelectPlace = { place ->
+                    showPlaceSearch = false
+                    viewModel.startNavigationTo(place.lat, place.lon, place.name)
+                },
+                onDismiss = { showPlaceSearch = false },
             )
         }
 

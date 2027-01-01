@@ -8,19 +8,24 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import kotlin.math.abs
 
 @Serializable
 data class LrcLibResponse(
     val id: Long? = null,
     @SerialName("trackName") val trackName: String? = null,
     @SerialName("artistName") val artistName: String? = null,
+    val duration: Double? = null,
     val instrumental: Boolean = false,
     @SerialName("plainLyrics") val plainLyrics: String? = null,
     @SerialName("syncedLyrics") val syncedLyrics: String? = null,
 )
 
 /**
- * Fallback client querying the free LRCLIB API (`https://lrclib.net/api/get`).
+ * Fallback client querying the free LRCLIB API:
+ * 1. Exact lookup via `/api/get`
+ * 2. Search fallback via `/api/search` preferring `syncedLyrics` closest to `durationSeconds`
+ * 3. Plain unsynced lyrics only as a last resort when no synced LRC exists anywhere
  */
 class LrcLibClient(
     private val httpClient: OkHttpClient,
@@ -35,32 +40,76 @@ class LrcLibClient(
         trackName: String,
         durationSeconds: Int,
     ): String? = withContext(Dispatchers.IO) {
-        if (artistName.isBlank() || trackName.isBlank()) return@withContext null
+        val cleanArtist = artistName.trim()
+        val cleanTrack = trackName.trim()
+        if (cleanArtist.isBlank() || cleanTrack.isBlank()) return@withContext null
 
-        runCatching {
-            val urlBuilder = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
-                .addQueryParameter("artist_name", artistName.trim())
-                .addQueryParameter("track_name", trackName.trim())
-            if (durationSeconds > 0) {
-                urlBuilder.addQueryParameter("duration", durationSeconds.toString())
+        val exact = fetchExact(cleanArtist, cleanTrack, durationSeconds)
+        if (!exact?.syncedLyrics.isNullOrBlank()) {
+            return@withContext exact!!.syncedLyrics
+        }
+
+        val searchItems = fetchSearch(cleanArtist, cleanTrack)
+        val bestSynced = searchItems
+            .filter { !it.syncedLyrics.isNullOrBlank() }
+            .minByOrNull { item ->
+                val d = item.duration ?: return@minByOrNull Double.MAX_VALUE
+                if (durationSeconds > 0) abs(d - durationSeconds) else 0.0
             }
+        if (bestSynced != null) {
+            return@withContext bestSynced.syncedLyrics
+        }
 
-            val request = Request.Builder()
-                .url(urlBuilder.build())
-                .header("User-Agent", "RK3326CarLauncher/1.0 (Android 11)")
-                .get()
-                .build()
+        when {
+            !exact?.plainLyrics.isNullOrBlank() -> exact!!.plainLyrics
+            else -> searchItems.firstOrNull { !it.plainLyrics.isNullOrBlank() }?.plainLyrics
+        }
+    }
 
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val body = response.body?.string() ?: return@use null
-                val dto = json.decodeFromString<LrcLibResponse>(body)
-                when {
-                    !dto.syncedLyrics.isNullOrBlank() -> dto.syncedLyrics
-                    !dto.plainLyrics.isNullOrBlank() -> dto.plainLyrics
-                    else -> null
-                }
-            }
-        }.getOrNull()
+    private fun fetchExact(
+        artistName: String,
+        trackName: String,
+        durationSeconds: Int,
+    ): LrcLibResponse? = runCatching {
+        val urlBuilder = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
+            .addQueryParameter("artist_name", artistName)
+            .addQueryParameter("track_name", trackName)
+        if (durationSeconds > 0) {
+            urlBuilder.addQueryParameter("duration", durationSeconds.toString())
+        }
+        val request = Request.Builder()
+            .url(urlBuilder.build())
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val body = response.body?.string() ?: return@use null
+            json.decodeFromString<LrcLibResponse>(body)
+        }
+    }.getOrNull()
+
+    private fun fetchSearch(
+        artistName: String,
+        trackName: String,
+    ): List<LrcLibResponse> = runCatching {
+        val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
+            .addQueryParameter("track_name", trackName)
+            .addQueryParameter("artist_name", artistName)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use emptyList()
+            val body = response.body?.string() ?: return@use emptyList()
+            json.decodeFromString<List<LrcLibResponse>>(body)
+        }
+    }.getOrDefault(emptyList())
+
+    companion object {
+        private const val USER_AGENT = "CarLauncherRK3326/1.2 (Android)"
     }
 }

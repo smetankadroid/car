@@ -1,5 +1,7 @@
 package com.rk3326.carlauncher.core.map
 
+import com.rk3326.carlauncher.core.navigation.NavigationRoute
+import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.speedcam.Speedcam
 import com.rk3326.carlauncher.core.system.MapStylePref
 
@@ -33,6 +35,8 @@ interface MapController {
 
     fun updateCarLocation(location: CarLocation, animate: Boolean = true)
     fun updateVisibleSpeedcams(cameras: List<Speedcam>)
+    fun updateRoute(route: NavigationRoute?)
+    fun updatePickedPoint(point: PickedMapPoint?)
     fun recenter()
     fun toggleFollowMode(): CameraFollowMode
     fun zoomIn()

@@ -18,6 +18,7 @@
 # Keep DTO packages
 -keep class com.rk3326.carlauncher.core.yandex.dto.** { *; }
 -keep class com.rk3326.carlauncher.core.lyrics.dto.** { *; }
+-keep class com.rk3326.carlauncher.core.navigation.** { *; }
 
 # MapLibre Native SDK & GeoJSON
 -keep class org.maplibre.** { *; }
