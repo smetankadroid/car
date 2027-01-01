@@ -14,30 +14,34 @@
 
 | Устройство | Архитектура | Файл в Releases |
 |---|---|---|
-| **Автомагнитолы Rockchip RK3326** (Android 11 / API 30, 1920×720, 32-бит) | `armeabi-v7a` | `car-launcher-v1.5.0-rk3326-armeabi-v7a.apk` |
-| **Смартфоны и современные ГУ** (включая Pixel 9 / Android 14–18 Beta, 16KB ELF) | `arm64-v8a` | `car-launcher-v1.5.0-pixel-arm64-v8a.apk` |
+| **Автомагнитолы Rockchip RK3326** (Android 11 / API 30, 1920×720, 32-бит) | `armeabi-v7a` | `car-launcher-v1.6.0-rk3326-armeabi-v7a.apk` |
+| **Смартфоны и современные ГУ** (включая Pixel 9 / Android 14–18 Beta, 16KB ELF) | `arm64-v8a` | `car-launcher-v1.6.0-pixel-arm64-v8a.apk` |
 
 Перейдите в раздел **[Releases](https://github.com/smetankadroid/car/releases/latest)** и скачайте файл под свою архитектуру.
 
 ---
 
-## Что умеет лаунчер (v1.5.0)
+## Что умеет лаунчер (v1.6.0)
 
 ### 1. Дружелюбный мастер первого запуска (Onboarding Wizard)
 При первом открытии приложение само проведёт по 3 простым шагам без копания в настройках:
 1. **Разрешения**: геолокация (GPS), уведомления (`POST_NOTIFICATIONS` для Android 13–18), системная яркость (`WRITE_SETTINGS`), лаунчер по умолчанию.
-2. **TomTom API-ключ (по желанию)**: мини-инструкция и кнопка перехода на [developer.tomtom.com](https://developer.tomtom.com/), проверка ключа «на лету». Можно пропустить и ездить бесплатно на Valhalla/OSRM + Nominatim/Photon.
+2. **TomTom API-ключ (по желанию)**: мини-инструкция и кнопка перехода на [my.tomtom.com](https://my.tomtom.com/), проверка ключа «на лету». Можно пропустить и ездить бесплатно на Valhalla/OSRM + Nominatim/Photon.
 3. **Яндекс.Музыка (по желанию)**: вход через встроенный WebView или ручная вставка OAuth-токена.
 
 Любой шаг можно пропустить; мастер всегда доступен заново в **Настройки → Запустить мастер настройки заново**.
 
 ### 2. Встроенный 2D-навигатор (MapLibre SurfaceView)
 - **Никаких внешних навигаторов** — маршруты и ведение строятся прямо внутри карточки карты.
-- **С TomTom API-ключом** (бесплатный тариф на `developer.tomtom.com`):
-  - **Живые пробки** поверх карты (тайловый слой TomTom Raster Flow — `relative0` днём и `relative0-dark` ночью, отдельная кнопка включения/выключения пробок на карте);
+- **С TomTom API-ключом** (бесплатный тариф на [my.tomtom.com](https://my.tomtom.com/)):
+  - **Живые пробки и ДТП / перекрытия** поверх карты (тайловые слои TomTom Raster Flow `relative0`/`relative0-dark` и Incidents `s0`/`s0-dark`, отдельный переключатель ДТП в настройках);
+  - **Знак ограничения скорости** рядом со спидометром (из секций `SPEED_LIMIT` активного маршрута TomTom Routing API + из **Snap to Roads API** при свободной езде без маршрута, с fallback на лимит активной камеры);
   - **Маршруты с учётом пробок** (`calculateRoute`, до 2 альтернатив) и бейджи `+X мин пробки` на вариантах и в нижней панели поездки;
-  - **Быстрый поиск адресов и мест** (Fuzzy Search v2) и обратное геокодирование по тапу на карту.
+  - **Быстрый поиск адресов и мест** (Fuzzy Search v2, включая быструю кнопку «Шиномонтаж») и обратное геокодирование по тапу на карту;
+  - **Дом / Работа / Избранное**: быстрые кнопки «Дом» и «Работа» прямо на карте, сохранение текущего места или найденного адреса, сохранение точки из карточки предпросмотра маршрута.
 - **Без ключа или при сбое сети**: прозрачный автоматический fallback на бесплатные **Valhalla** (`valhalla1.openstreetmap.de`, альтернативы + русский язык), **OSRM**, **Nominatim** и **Photon** (сортировка по расстоянию, приоритет ближайших точек).
+- **6 стилей карты (дневные и тёмные)**: `Тёмная вектор` (OpenFreeMap Dark), `Дневная вектор` (OpenFreeMap Bright), `TomTom тёмная`, `TomTom дневная` (`Map Display API`, `language=ru-RU`), `Тёмная растр` (ArcGIS Dark), `Дневная OSM`.
+- **Офлайн-карты** (`MapLibre OfflineManager`): скачивание векторных тайлов в память устройства через **Настройки → Офлайн-карты** (пресеты: «Вокруг меня ±40 км», «Оренбург и пригород», «Оренбургская область», «Москва и МО», выбор дневного или тёмного стиля, удаление регионов и очистка кэша).
 - **Полное ведение**:
   - камера в нижней трети экрана с авто-масштабированием по скорости и защитой от дрожания на стоянке;
   - верхняя карточка манёвра + превью следующего шага **«Затем»**;
@@ -51,10 +55,11 @@
 - **Динамическая палитра** из обложки текущего трека (`androidx.palette:palette-ktx`) + волнистый прогресс-бар (`LinearWavyProgressIndicator`, останавливается на паузе).
 - **Чистый режим обложки** и переключение в режим караоке в один тап.
 
-### 4. Офлайн-камеры контроля скорости (`speedcam.txt`)
-- Поддержка формата **iGO / Navitel / OpenSpeedcam** (6 или 7 колонок, `DIRTYPE` = `0 / 1 / 2`, фильтрация по курсу ±40°).
-- Импорт своего `speedcam.txt` через системный пикер (SAF) + встроенная демо-база.
-- Пространственный grid-индекс в памяти, настраиваемый порог превышения (`0 / +10 / +15 / +20 км/ч`) и короткие WAV-оповещения через `SoundPool`.
+### 4. Встроенная база камер РФ + голосовые предупреждения (TTS)
+- **База камер всей России встроена в APK** (`app/src/main/assets/speedcam_ru.dat`, сжата из экспорта OpenSpeedcam iGO Primo: 111 526 записей, из них ~76 925 реальных камер, включая Оренбургскую область). Служебные метки въезда в НП, школ и опасных участков отфильтровываются, чтобы не спамить.
+- **Голосовое предупреждение о камере (TTS)** срабатывает **только при превышении** лимита камеры на заданный порог (по умолчанию **`+10 км/ч`**, например от 70 км/ч на камере 60; настраивается `0 / +10 / +15 / +20 км/ч`), с паузой анти-спама 25 секунд.
+- Также поддерживается импорт собственного `speedcam.txt` / `.gz` (iGO / Navitel / OpenSpeedcam, 6 или 7 колонок, `DIRTYPE` = `0 / 1 / 2`, фильтрация по курсу ±40°) через системный пикер (SAF) и возврат к встроенной базе РФ в один тап.
+- Пространственный grid-индекс в памяти, настраиваемый порог визуального/звукового превышения (`0 / +10 / +15 / +20 км/ч`) и короткие WAV-оповещения через `SoundPool`.
 
 ### 5. Производительность и оптимизации под RK3326
 - **Один процесс, одна `Activity`** (`singleTask`, категории `HOME` + `DEFAULT` + `LAUNCHER`).
@@ -69,34 +74,42 @@
 ## Структура проекта
 
 ```text
-app/src/main/java/com/rk3326/carlauncher/
-├── CarLauncherApp.kt              # AppContainer (DI без лишних фреймворков)
-├── MainActivity.kt                # Single Activity, системные бары, яркость, разрешения (GPS + Notifications), SAF
-├── core/
-│   ├── audio/                     # ExoPlayer + MediaSession + AUDIOFOCUS_GAIN + демо-тикер
-│   ├── lyrics/                    # Парсер LRC, бинарный поиск, кэш (LRU 200), LRCLIB fallback
-│   ├── map/                       # MapController, MapLibreMapController (2D SurfaceView + TomTom traffic), GpsLocationTracker
-│   ├── navigation/                # TomTomClient, RoutingClient (TomTom → Valhalla → OSRM), NavigationTracker, VoiceNavigator
-│   ├── speedcam/                  # Парсер speedcam.txt, GeoMath, grid-индекс, AlertEngine, SoundPool
-│   ├── system/                    # DataStore, VolumeController, BrightnessController, AppRepository, ClockTicker, PermissionHelper
-│   └── yandex/                    # OkHttp + kotlinx.serialization клиент Яндекс.Музыки, DTO, DemoMusicCatalog
-└── ui/
-    ├── MainViewModel.kt           # Связка всех модулей, корутин и StateFlow
-    ├── HomeScreen.kt              # Адаптивный экран 1920×720 / смартфоны
-    ├── theme/                     # MaterialExpressiveTheme + PaletteColorExtractor
-    ├── components/                # LeftRail, MapCard, KaraokeMusicCard
-    └── overlays/                  # OnboardingWizard, YandexOAuthWebViewOverlay, PlaceSearchSheet, BrightnessPopup, AppsSheet, LibrarySheet, SettingsDialog
+app/src/main/
+├── assets/speedcam_ru.dat      # Встроенная база камер РФ (OpenSpeedcam, ~1.2 МБ gzip)
+└── java/com/rk3326/carlauncher/
+    ├── CarLauncherApp.kt          # AppContainer + OfflineMapManager
+    ├── MainActivity.kt            # Single Activity, системные бары, яркость, разрешения (GPS + Notifications), SAF
+    ├── core/
+    │   ├── audio/                 # ExoPlayer + MediaSession + AUDIOFOCUS_GAIN + демо-тикер
+    │   ├── lyrics/                # Парсер LRC, бинарный поиск, кэш (LRU 200), LRCLIB fallback
+    │   ├── map/                   # MapController, MapLibreMapController (6 стилей + Traffic/Incidents), OfflineMapManager, GpsLocationTracker
+    │   ├── navigation/            # TomTomClient (Routing/Search/Reverse/SnapToRoads), RoutingClient, NavigationTracker, VoiceNavigator
+    │   ├── speedcam/              # Парсер speedcam.txt/.gz, GeoMath, grid-индекс, AlertEngine (звук + TTS порог), SoundPool
+    │   ├── system/                # DataStore, VolumeController, BrightnessController, AppRepository, ClockTicker, PermissionHelper
+    │   └── yandex/                # OkHttp + kotlinx.serialization клиент Яндекс.Музыки, DTO, DemoMusicCatalog
+    └── ui/
+        ├── MainViewModel.kt       # Связка всех модулей, корутин и StateFlow
+        ├── HomeScreen.kt          # Адаптивный экран 1920×720 / смартфоны
+        ├── theme/                 # MaterialExpressiveTheme + PaletteColorExtractor
+        ├── components/            # LeftRail, MapCard (знак скорости, Дом/Работа), KaraokeMusicCard
+        └── overlays/              # OnboardingWizard, YandexOAuthWebViewOverlay, PlaceSearchSheet, OfflineMapsSheet, BrightnessPopup, AppsSheet, LibrarySheet, SettingsDialog
 ```
 
 ---
 
-## Получение бесплатного API-ключа TomTom (для пробок)
+## Получение бесплатного API-ключа TomTom (для пробок, ДТП, подложек и знака скорости)
 
-1. Откройте [developer.tomtom.com](https://developer.tomtom.com/) и зарегистрируйте бесплатный аккаунт.
-2. В личном кабинете создайте приложение (**Apps → Create App**) и скопируйте **API Key** (убедитесь, что включены **Routing API**, **Search API** и **Traffic API**).
+1. Откройте новый портал [my.tomtom.com](https://my.tomtom.com/) и войдите / зарегистрируйте бесплатный аккаунт.
+2. Перейдите в раздел **Keys → API & SDK Keys**, создайте ключ и отметьте следующие **6 API**:
+   - **Routing API** — маршруты с пробками и ограничения скорости на маршруте;
+   - **Search API** — поиск адресов и POI;
+   - **Reverse Geocoding API** — определение адреса по тапу на карту;
+   - **Traffic API** — пробки и ДТП / перекрытия дорог;
+   - **Map Display API** — дневная и тёмная растровые карты TomTom с русскими подписями;
+   - **Snap to Roads API** — знак ограничения скорости при езде без маршрута.
 3. Вставьте ключ в мастере первого запуска или в **Настройки → Навигация и пробки TomTom** и нажмите **Проверить и сохранить**.
 
-Ключ хранится только на вашем устройстве. Если ключ не задан или квота временно исчерпана, лаунчер автоматически использует бесплатные Valhalla/OSRM и Nominatim/Photon.
+Ключ хранится только на вашем устройстве. Если ключ не задан или часть API отключена/лимит исчерпан, лаунчер автоматически использует бесплатные OpenFreeMap, Valhalla/OSRM и Nominatim/Photon.
 
 ---
 
@@ -112,12 +125,12 @@ app/src/main/java/com/rk3326/carlauncher/
 
 ---
 
-## Загрузка офлайн-базы камер (`speedcam.txt`)
+## База камер (встроенная РФ или свой `speedcam.txt`)
 
-1. Скачайте `speedcam.txt` в формате iGO / Navitel (например, с OpenSpeedcam.net).
-2. Положите файл в папку `Download` на устройстве (флешка или `adb push speedcam.txt /sdcard/Download/`).
-3. Откройте **Настройки → База камер (speedcam.txt) → Выбрать speedcam.txt** и выберите файл.
-4. Выберите порог превышения (`0 / +10 / +15 / +20 км/ч`, по умолчанию `+20`).
+- База камер РФ (OpenSpeedcam) уже встроена в APK и работает сразу после установки, офлайн.
+- Чтобы обновить на свой файл: скачайте `speedcam.txt` (или `.gz`) в формате iGO / Navitel, положите в `Download` и выберите через **Настройки → База камер → Выбрать speedcam.txt**.
+- Кнопка **Вернуть встроенную базу РФ** восстанавливает комплектную базу.
+- Порог визуального/звукового превышения (`0 / +10 / +15 / +20 км/ч`, по умолчанию `+20`) и порог голосового предупреждения (`0 / +10 / +15 / +20 км/ч`, по умолчанию `+10`) настраиваются раздельно.
 
 ---
 
@@ -125,7 +138,7 @@ app/src/main/java/com/rk3326/carlauncher/
 
 - **Через ADB:**
   ```bash
-  adb install -r car-launcher-v1.5.0-rk3326-armeabi-v7a.apk
+  adb install -r car-launcher-v1.6.0-rk3326-armeabi-v7a.apk
   ```
 - **С USB-флешки:** скопируйте нужный APK на флешку FAT32 и откройте его через файловый менеджер.
 - **Лаунчером по умолчанию:** нажмите аппаратную кнопку **Home** и выберите **АвтоЛаунчер → Всегда** (или откройте **Настройки → Лаунчер по умолчанию**).

@@ -91,4 +91,47 @@ class BearingFilterTest {
         val a6 = engine.evaluate(index, 55.7500, 37.6100, 180.0, speedKmh = 90, overspeedThresholdKmh = 20, nowMs = 25_000L)
         assertNull(a6)
     }
+
+    @Test
+    fun voiceWarningTriggersOnlyAtMarginWithCooldownAndIgnoresNonCameras() {
+        val realCam = Speedcam(10, 55.7550, 37.6100, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ONE_DIRECTION, 0)
+        val townEntry = Speedcam(11, 55.7520, 37.6100, SpeedcamType.TOWN_ENTRY, 60, DirectionType.ALL, 0)
+        val engine = SpeedcamAlertEngine(alertRadiusMeters = 1000.0, voiceCooldownMs = 25_000L)
+
+        // TOWN_ENTRY only -> ignored completely
+        val nonCamAlert = engine.evaluate(
+            index = SpeedcamSpatialIndex(listOf(townEntry)),
+            carLat = 55.7500,
+            carLon = 37.6100,
+            carBearingDeg = 0.0,
+            speedKmh = 90,
+            overspeedThresholdKmh = 20,
+            nowMs = 1_000L,
+            voiceMarginKmh = 10,
+        )
+        assertNull(nonCamAlert)
+
+        val camIndex = SpeedcamSpatialIndex(listOf(realCam, townEntry))
+
+        // 69 km/h on 60 camera with +10 margin -> no voice alert
+        val below = engine.evaluate(camIndex, 55.7500, 37.6100, 0.0, speedKmh = 69, overspeedThresholdKmh = 20, nowMs = 10_000L, voiceMarginKmh = 10)
+        assertNotNull(below)
+        assertEquals(10L, below!!.camera.id)
+        assertFalse(below.shouldSpeakWarning)
+
+        // 70 km/h -> speaks immediately
+        val atThreshold = engine.evaluate(camIndex, 55.7505, 37.6100, 0.0, speedKmh = 70, overspeedThresholdKmh = 20, nowMs = 12_000L, voiceMarginKmh = 10)
+        assertNotNull(atThreshold)
+        assertTrue(atThreshold!!.shouldSpeakWarning)
+
+        // 10s later -> suppressed by 25s voice cooldown
+        val cooledDown = engine.evaluate(camIndex, 55.7510, 37.6100, 0.0, speedKmh = 76, overspeedThresholdKmh = 20, nowMs = 22_000L, voiceMarginKmh = 10)
+        assertNotNull(cooledDown)
+        assertFalse(cooledDown!!.shouldSpeakWarning)
+
+        // 26s after first voice alert -> speaks again
+        val afterCooldown = engine.evaluate(camIndex, 55.7515, 37.6100, 0.0, speedKmh = 76, overspeedThresholdKmh = 20, nowMs = 38_000L, voiceMarginKmh = 10)
+        assertNotNull(afterCooldown)
+        assertTrue(afterCooldown!!.shouldSpeakWarning)
+    }
 }

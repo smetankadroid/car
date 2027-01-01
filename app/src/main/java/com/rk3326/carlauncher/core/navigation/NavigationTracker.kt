@@ -179,6 +179,10 @@ object NavigationTracker {
             }
         }
 
+        val sectionSpeedLimit = route.speedLimitSections
+            .firstOrNull { bestSegIdx in it.startPointIndex..it.endPointIndex }
+            ?.speedLimitKmh
+
         return NavigationEvaluation(
             state = ActiveNavigationState(
                 route = route,
@@ -194,6 +198,7 @@ object NavigationTracker {
                 snappedLon = snappedLon,
                 snappedBearingDeg = snappedBearing,
                 remainingGeometry = remainingGeom,
+                currentSpeedLimitKmh = sectionSpeedLimit,
             ),
             isOffRoute = bestCrossTrackDist > OFF_ROUTE_THRESHOLD_METERS,
         )

@@ -4,6 +4,7 @@ import android.app.Application
 import com.rk3326.carlauncher.core.lyrics.LrcLibClient
 import com.rk3326.carlauncher.core.lyrics.LyricsDiskCache
 import com.rk3326.carlauncher.core.lyrics.LyricsRepository
+import com.rk3326.carlauncher.core.map.OfflineMapManager
 import com.rk3326.carlauncher.core.navigation.RoutingClient
 import com.rk3326.carlauncher.core.navigation.VoiceNavigator
 import com.rk3326.carlauncher.core.speedcam.SpeedcamAlertEngine
@@ -42,6 +43,7 @@ class AppContainer(app: Application) {
 
     val routingClient = RoutingClient(httpClient)
     val voiceNavigator = VoiceNavigator(app)
+    val offlineMapManager = OfflineMapManager(app)
 
     val speedcamRepository = SpeedcamRepository(app)
     val speedcamAlertEngine = SpeedcamAlertEngine()

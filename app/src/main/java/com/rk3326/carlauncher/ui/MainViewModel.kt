@@ -19,12 +19,15 @@ import com.rk3326.carlauncher.core.audio.PlaybackState
 import com.rk3326.carlauncher.core.lyrics.LrcDocument
 import com.rk3326.carlauncher.core.map.CarLocation
 import com.rk3326.carlauncher.core.map.GpsLocationTracker
+import com.rk3326.carlauncher.core.map.OfflineRegionInfo
+import com.rk3326.carlauncher.core.map.OfflineRegionPreset
 import com.rk3326.carlauncher.core.navigation.ActiveNavigationState
 import com.rk3326.carlauncher.core.navigation.NavigationRoute
 import com.rk3326.carlauncher.core.navigation.NavigationTracker
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
 import com.rk3326.carlauncher.core.navigation.RoutePreviewState
+import com.rk3326.carlauncher.core.navigation.SavedPlace
 import com.rk3326.carlauncher.core.navigation.TomTomKeyState
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.DirectionType
@@ -58,11 +61,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as CarLauncherApp
     private val container = app.container
+    private val json = Json { ignoreUnknownKeys = true }
 
     val appRepository = AppRepository(app, viewModelScope)
     val gpsTracker = GpsLocationTracker(app, viewModelScope)
@@ -90,6 +99,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val carLocation: StateFlow<CarLocation> = gpsTracker.location
     val hasGpsFix: StateFlow<Boolean> = gpsTracker.hasGpsFix
     val speedcamInfo: StateFlow<SpeedcamDatasetInfo> = container.speedcamRepository.datasetInfo
+    val offlineRegions: StateFlow<List<OfflineRegionInfo>> = container.offlineMapManager.regions
 
     private val _settings = MutableStateFlow(LauncherSettings())
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
@@ -121,6 +131,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _nearbyCameras = MutableStateFlow<List<Speedcam>>(emptyList())
     val nearbyCameras: StateFlow<List<Speedcam>> = _nearbyCameras.asStateFlow()
 
+    private val _currentRoadSpeedLimitKmh = MutableStateFlow<Int?>(null)
+    val currentRoadSpeedLimitKmh: StateFlow<Int?> = _currentRoadSpeedLimitKmh.asStateFlow()
+
     // Navigation state
     private val _pickedPoint = MutableStateFlow<PickedMapPoint?>(null)
     val pickedPoint: StateFlow<PickedMapPoint?> = _pickedPoint.asStateFlow()
@@ -146,6 +159,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _recentDestinations = MutableStateFlow<List<PlaceSearchResult>>(emptyList())
     val recentDestinations: StateFlow<List<PlaceSearchResult>> = _recentDestinations.asStateFlow()
 
+    private val _homePlace = MutableStateFlow<SavedPlace?>(null)
+    val homePlace: StateFlow<SavedPlace?> = _homePlace.asStateFlow()
+
+    private val _workPlace = MutableStateFlow<SavedPlace?>(null)
+    val workPlace: StateFlow<SavedPlace?> = _workPlace.asStateFlow()
+
+    private val _favoritePlaces = MutableStateFlow<List<SavedPlace>>(emptyList())
+    val favoritePlaces: StateFlow<List<SavedPlace>> = _favoritePlaces.asStateFlow()
+
     private val _navCameraPulse = MutableStateFlow(0)
     val navCameraPulse: StateFlow<Int> = _navCameraPulse.asStateFlow()
 
@@ -165,6 +187,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastRerouteAttemptMs: Long = 0L
     private var lastSavedLocationLat: Double? = null
     private var lastSavedLocationLon: Double? = null
+    private var lastSnapLat: Double? = null
+    private var lastSnapLon: Double? = null
+    private var lastSnapBearing: Float = 0f
+    private var lastSnapTimeMs: Long = 0L
+    private var prevGpsLat: Double? = null
+    private var prevGpsLon: Double? = null
+    private var prevGpsBearing: Float = 0f
 
     private val _playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
     val playlists: StateFlow<List<PlaylistSummary>> = _playlists.asStateFlow()
@@ -192,6 +221,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var placeSearchJob: Job? = null
     private var trackSearchJob: Job? = null
     private var toastJob: Job? = null
+    private var snapJob: Job? = null
     private var lastAppliedToken: String? = null
     private var lastAppliedTomTomKey: String? = null
 
@@ -215,6 +245,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val initial = container.preferences.settingsFlow.first()
             _settings.value = initial
             _recentDestinations.value = parseRecentDestinations(initial.recentDestinationsSerialized)
+            _homePlace.value = parseSavedPlace(initial.homePlaceJson)
+            _workPlace.value = parseSavedPlace(initial.workPlaceJson)
+            _favoritePlaces.value = parseFavoritePlaces(initial.favoritePlacesJson)
             if (initial.lastKnownLat != null && initial.lastKnownLon != null) {
                 lastSavedLocationLat = initial.lastKnownLat
                 lastSavedLocationLon = initial.lastKnownLon
@@ -236,6 +269,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 TomTomKeyState.NotConfigured
             }
             _isSettingsLoaded.value = true
+            container.offlineMapManager.refreshRegions()
 
             lastAppliedToken = initial.yandexToken
             if (initial.yandexToken.isNotBlank()) {
@@ -248,6 +282,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.preferences.settingsFlow.collectLatest { updated ->
                 _settings.value = updated
                 _recentDestinations.value = parseRecentDestinations(updated.recentDestinationsSerialized)
+                _homePlace.value = parseSavedPlace(updated.homePlaceJson)
+                _workPlace.value = parseSavedPlace(updated.workPlaceJson)
+                _favoritePlaces.value = parseFavoritePlaces(updated.favoritePlacesJson)
                 gpsTracker.setDemoRouteEnabled(updated.demoGpsEnabled)
                 if (updated.tomtomApiKey != lastAppliedTomTomKey) {
                     lastAppliedTomTomKey = updated.tomtomApiKey
@@ -304,6 +341,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Update active navigation guidance + Russian TTS voice prompts
                     val route = activeRoute
+                    var routeProvidedLimit = false
                     if (route != null) {
                         val eval = NavigationTracker.evaluate(
                             route = route,
@@ -314,11 +352,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (eval.state.hasArrived) {
                             activeRoute = null
                             _activeNavigation.value = null
+                            _currentRoadSpeedLimitKmh.value = null
                             gpsTracker.setDemoNavigationGeometry(null)
                             container.voiceNavigator.announceArrival()
                             showToast("Вы прибыли в пункт назначения")
                         } else {
                             _activeNavigation.value = eval.state
+                            if (eval.state.currentSpeedLimitKmh != null) {
+                                _currentRoadSpeedLimitKmh.value = eval.state.currentSpeedLimitKmh
+                                routeProvidedLimit = true
+                            }
                             container.voiceNavigator.announceStepIfNeeded(
                                 step = eval.state.nextStep,
                                 distanceMeters = eval.state.distanceToNextStepMeters,
@@ -339,11 +382,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
+                    if (!routeProvidedLimit) {
+                        maybeFetchRoadSpeedLimit(loc, currentSettings.tomtomApiKey)
+                    }
+
                     if (testAlertJob?.isActive == true) return@collectLatest
 
                     val nearby = index.queryNearby(loc.latitude, loc.longitude, 2000.0)
                     _nearbyCameras.value = nearby.take(25)
 
+                    val nowMs = System.currentTimeMillis()
                     val alert = container.speedcamAlertEngine.evaluate(
                         index = index,
                         carLat = loc.latitude,
@@ -351,13 +399,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         carBearingDeg = if (loc.speedKmh >= 4) loc.bearingDeg.toDouble() else Double.NaN,
                         speedKmh = loc.speedKmh,
                         overspeedThresholdKmh = currentSettings.speedcamOverspeedThresholdKmh,
-                        nowMs = System.currentTimeMillis(),
+                        nowMs = nowMs,
+                        voiceMarginKmh = currentSettings.speedcamVoiceMarginKmh,
                     )
                     _activeAlert.value = alert
                     if (alert != null && alert.soundEvent != SpeedcamSoundEvent.NONE) {
                         container.speedcamSoundPlayer.play(alert.soundEvent, currentSettings.speedcamSoundEnabled)
                     }
+                    if (alert != null && alert.shouldSpeakWarning && currentSettings.speedcamVoiceEnabled) {
+                        container.voiceNavigator.announceSpeedcam(alert.camera.speedLimitKmh, alert.distanceMeters)
+                    }
                 }
+        }
+    }
+
+    private fun maybeFetchRoadSpeedLimit(loc: CarLocation, apiKey: String) {
+        if (loc.isDemo) return
+
+        val currLat = loc.latitude
+        val currLon = loc.longitude
+        val currBearing = loc.bearingDeg
+
+        val pLat = prevGpsLat
+        val pLon = prevGpsLon
+        val pBearing = prevGpsBearing
+        val distFromPrev = if (pLat != null && pLon != null) {
+            GeoMath.distanceMeters(pLat, pLon, currLat, currLon)
+        } else {
+            Double.NaN
+        }
+
+        val (snapPrevLat, snapPrevLon, snapPrevBearing) = if (distFromPrev in 10.0..250.0 && pLat != null && pLon != null) {
+            Triple(pLat, pLon, pBearing)
+        } else {
+            val backRad = Math.toRadians((currBearing + 180.0) % 360.0)
+            val dLat = (20.0 * cos(backRad)) / 111_320.0
+            val cosLat = cos(Math.toRadians(currLat)).coerceAtLeast(0.01)
+            val dLon = (20.0 * sin(backRad)) / (111_320.0 * cosLat)
+            Triple(currLat + dLat, currLon + dLon, currBearing)
+        }
+
+        if (pLat == null || pLon == null || distFromPrev >= 10.0) {
+            prevGpsLat = currLat
+            prevGpsLon = currLon
+            prevGpsBearing = currBearing
+        }
+
+        if (apiKey.isBlank() || loc.speedKmh < 10 || snapJob?.isActive == true) return
+
+        val now = System.currentTimeMillis()
+        if (lastSnapTimeMs != 0L && now - lastSnapTimeMs < 15_000L) return
+
+        val moved = if (lastSnapLat != null && lastSnapLon != null) {
+            GeoMath.distanceMeters(lastSnapLat!!, lastSnapLon!!, currLat, currLon)
+        } else {
+            Double.MAX_VALUE
+        }
+        val rawHeadingDiff = abs(currBearing - lastSnapBearing) % 360f
+        val bearingDiff = if (rawHeadingDiff > 180f) 360f - rawHeadingDiff else rawHeadingDiff
+        val shouldFetch = lastSnapTimeMs == 0L ||
+            _currentRoadSpeedLimitKmh.value == null ||
+            moved >= 250.0 ||
+            bearingDiff >= 35f
+
+        if (!shouldFetch) return
+
+        lastSnapLat = currLat
+        lastSnapLon = currLon
+        lastSnapBearing = currBearing
+        lastSnapTimeMs = now
+
+        snapJob = viewModelScope.launch {
+            val limit = container.routingClient.fetchRoadSpeedLimit(
+                prevLat = snapPrevLat,
+                prevLon = snapPrevLon,
+                prevHeadingDeg = snapPrevBearing,
+                currLat = currLat,
+                currLon = currLon,
+                currHeadingDeg = currBearing,
+            )
+            if (limit != null) {
+                _currentRoadSpeedLimitKmh.value = limit
+            }
         }
     }
 
@@ -426,6 +549,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val eval = NavigationTracker.evaluate(route, loc.latitude, loc.longitude, isRerouting = false)
         _activeNavigation.value = eval.state
+        if (eval.state.currentSpeedLimitKmh != null) {
+            _currentRoadSpeedLimitKmh.value = eval.state.currentSpeedLimitKmh
+        }
         if (_settings.value.demoGpsEnabled) {
             gpsTracker.setDemoNavigationGeometry(route.geometry)
         }
@@ -458,6 +584,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pickedPoint.value = null
         _isRouting.value = false
         _isPreviewLoading.value = false
+        if (carLocation.value.speedKmh < 10) {
+            _currentRoadSpeedLimitKmh.value = null
+        }
         container.voiceNavigator.resetRouteAnnouncements()
         gpsTracker.setDemoNavigationGeometry(null)
         _recenterPulse.value += 1
@@ -882,8 +1011,158 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { container.preferences.setTrafficLayerEnabled(enabled) }
     }
 
+    fun setIncidentsLayerEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setIncidentsLayerEnabled(enabled) }
+    }
+
     fun toggleTrafficLayer() {
         setTrafficLayerEnabled(!_settings.value.trafficLayerEnabled)
+    }
+
+    fun setSpeedcamVoiceEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSpeedcamVoiceEnabled(enabled) }
+    }
+
+    fun setSpeedcamVoiceMargin(marginKmh: Int) {
+        viewModelScope.launch { container.preferences.setSpeedcamVoiceMarginKmh(marginKmh) }
+    }
+
+    fun saveAsHome(name: String, subtitle: String, lat: Double, lon: Double) {
+        val cleanName = name.ifBlank { "Дом" }
+        val place = SavedPlace(id = "home", name = cleanName, subtitle = subtitle, lat = lat, lon = lon)
+        _homePlace.value = place
+        viewModelScope.launch {
+            container.preferences.setHomePlaceJson(json.encodeToString(place))
+            showToast("Сохранено как «Дом»")
+        }
+    }
+
+    fun saveAsWork(name: String, subtitle: String, lat: Double, lon: Double) {
+        val cleanName = name.ifBlank { "Работа" }
+        val place = SavedPlace(id = "work", name = cleanName, subtitle = subtitle, lat = lat, lon = lon)
+        _workPlace.value = place
+        viewModelScope.launch {
+            container.preferences.setWorkPlaceJson(json.encodeToString(place))
+            showToast("Сохранено как «Работа»")
+        }
+    }
+
+    fun saveCurrentLocationAs(isHome: Boolean) {
+        val loc = carLocation.value
+        val fallback = String.format(Locale.US, "%.4f, %.4f", loc.latitude, loc.longitude)
+        viewModelScope.launch {
+            val resolved = container.routingClient.reverseGeocode(loc.latitude, loc.longitude)
+            val label = resolved ?: fallback
+            val subtitle = if (resolved != null) fallback else ""
+            if (isHome) {
+                saveAsHome(label, subtitle, loc.latitude, loc.longitude)
+            } else {
+                saveAsWork(label, subtitle, loc.latitude, loc.longitude)
+            }
+        }
+    }
+
+    fun toggleFavorite(name: String, subtitle: String, lat: Double, lon: Double) {
+        val current = _favoritePlaces.value
+        val existing = current.firstOrNull {
+            abs(it.lat - lat) < 0.0005 && abs(it.lon - lon) < 0.0005
+        }
+        val updated = if (existing != null) {
+            current.filterNot { it.id == existing.id }
+        } else {
+            val newItem = SavedPlace(
+                id = "fav_${System.currentTimeMillis()}",
+                name = name.ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lon) },
+                subtitle = subtitle,
+                lat = lat,
+                lon = lon,
+            )
+            (listOf(newItem) + current).take(20)
+        }
+        _favoritePlaces.value = updated
+        viewModelScope.launch {
+            container.preferences.setFavoritePlacesJson(json.encodeToString(updated))
+            showToast(if (existing != null) "Удалено из избранного" else "Добавлено в избранное")
+        }
+    }
+
+    fun removeFavorite(id: String) {
+        val updated = _favoritePlaces.value.filterNot { it.id == id }
+        _favoritePlaces.value = updated
+        viewModelScope.launch {
+            container.preferences.setFavoritePlacesJson(json.encodeToString(updated))
+            showToast("Удалено из избранного")
+        }
+    }
+
+    fun navigateToSavedPlace(place: SavedPlace) {
+        selectSearchResult(
+            PlaceSearchResult(
+                name = place.name,
+                subtitle = place.subtitle,
+                lat = place.lat,
+                lon = place.lon,
+            ),
+        )
+    }
+
+    fun refreshOfflineRegions() {
+        container.offlineMapManager.refreshRegions()
+    }
+
+    fun downloadOfflineAroundMe(isDay: Boolean) {
+        val loc = carLocation.value
+        val dLat = 0.36
+        val dLon = 0.56
+        val suffix = if (isDay) "день" else "тёмная"
+        val regionName = "Вокруг меня (±40 км, $suffix)"
+        showToast("Старт загрузки: $regionName")
+        container.offlineMapManager.downloadRegion(
+            name = regionName,
+            southLat = loc.latitude - dLat,
+            westLon = loc.longitude - dLon,
+            northLat = loc.latitude + dLat,
+            eastLon = loc.longitude + dLon,
+            minZoom = 8.0,
+            maxZoom = 14.0,
+            isDay = isDay,
+        ) { _, msg -> showToast(msg) }
+    }
+
+    fun downloadOfflinePreset(preset: OfflineRegionPreset, isDay: Boolean) {
+        val suffix = if (isDay) "день" else "тёмная"
+        val regionName = "${preset.title} ($suffix)"
+        showToast("Старт загрузки: $regionName")
+        container.offlineMapManager.downloadRegion(
+            name = regionName,
+            southLat = preset.southLat,
+            westLon = preset.westLon,
+            northLat = preset.northLat,
+            eastLon = preset.eastLon,
+            minZoom = preset.minZoom,
+            maxZoom = preset.maxZoom,
+            isDay = isDay,
+        ) { _, msg -> showToast(msg) }
+    }
+
+    fun deleteOfflineRegion(id: Long) {
+        container.offlineMapManager.deleteRegion(id) { _, msg -> showToast(msg) }
+    }
+
+    fun clearOfflineAmbientCache() {
+        container.offlineMapManager.clearAmbientCache { ok ->
+            showToast(if (ok) "Кэш карты очищен" else "Не удалось очистить кэш")
+        }
+    }
+
+    private fun parseSavedPlace(raw: String): SavedPlace? {
+        if (raw.isBlank()) return null
+        return runCatching { json.decodeFromString<SavedPlace>(raw) }.getOrNull()
+    }
+
+    private fun parseFavoritePlaces(raw: String): List<SavedPlace> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<SavedPlace>>(raw) }.getOrDefault(emptyList())
     }
 
     fun completeOnboarding() {
@@ -975,7 +1254,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.speedcamRepository.clearImportedDataset()
             container.speedcamAlertEngine.reset()
             container.preferences.setImportedSpeedcamName(null)
-            showToast("Восстановлена встроенная демо-база камер")
+            showToast("Восстановлена встроенная база РФ")
         }
     }
 
@@ -998,11 +1277,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currentSpeedKmh = 88,
                 excessKmh = (88 - (60 + _settings.value.speedcamOverspeedThresholdKmh)).coerceAtLeast(1),
                 soundEvent = SpeedcamSoundEvent.OVERSPEED_BEEP,
+                shouldSpeakWarning = true,
             )
             container.speedcamSoundPlayer.play(
                 SpeedcamSoundEvent.OVERSPEED_BEEP,
                 enabled = _settings.value.speedcamSoundEnabled,
             )
+            if (_settings.value.speedcamVoiceEnabled) {
+                container.voiceNavigator.announceSpeedcam(60, 320)
+            }
             delay(5_000L)
             _activeAlert.value = null
         }

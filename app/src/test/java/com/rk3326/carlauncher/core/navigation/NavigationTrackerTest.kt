@@ -95,4 +95,22 @@ class NavigationTrackerTest {
         assertEquals(0, eval.state.remainingDistanceMeters)
         assertEquals(0, eval.state.remainingDurationSeconds)
     }
+
+    @Test
+    fun resolvesCurrentRoadSpeedLimitFromSections() {
+        val routeWithLimits = sampleRoute.copy(
+            speedLimitSections = listOf(
+                SpeedLimitSection(startPointIndex = 0, endPointIndex = 0, speedLimitKmh = 40),
+                SpeedLimitSection(startPointIndex = 1, endPointIndex = 2, speedLimitKmh = 60),
+            ),
+        )
+        val firstSeg = NavigationTracker.evaluate(routeWithLimits, carLat = 55.7560, carLon = 37.6100)
+        assertEquals(40, firstSeg.state.currentSpeedLimitKmh)
+
+        val secondSeg = NavigationTracker.evaluate(routeWithLimits, carLat = 55.7610, carLon = 37.6100)
+        assertEquals(60, secondSeg.state.currentSpeedLimitKmh)
+
+        val noSections = NavigationTracker.evaluate(sampleRoute, carLat = 55.7560, carLon = 37.6100)
+        assertEquals(null, noSections.state.currentSpeedLimitKmh)
+    }
 }

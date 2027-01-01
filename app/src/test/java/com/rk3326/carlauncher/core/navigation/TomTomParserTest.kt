@@ -198,4 +198,70 @@ class TomTomParserTest {
         assertNotNull(client.mapTomTomManeuver("ARRIVE_RIGHT", null))
         assertEquals(ManeuverType.ARRIVE to "Прибытие", client.mapTomTomManeuver("ARRIVE_RIGHT", null))
     }
+
+    @Test
+    fun parseRoutesJson_extractsSpeedLimitSections() {
+        val json = """
+            {
+              "routes": [
+                {
+                  "summary": {
+                    "lengthInMeters": 2000,
+                    "travelTimeInSeconds": 180,
+                    "trafficDelayInSeconds": 0
+                  },
+                  "legs": [
+                    {
+                      "points": [
+                        {"latitude": 51.7600, "longitude": 55.1000},
+                        {"latitude": 51.7650, "longitude": 55.1000},
+                        {"latitude": 51.7700, "longitude": 55.1000},
+                        {"latitude": 51.7750, "longitude": 55.1000}
+                      ]
+                    }
+                  ],
+                  "sections": [
+                    {"startPointIndex": 0, "endPointIndex": 1, "sectionType": "TRAFFIC"},
+                    {"startPointIndex": 0, "endPointIndex": 1, "sectionType": "SPEED_LIMIT", "maxSpeedLimitInKmh": 60},
+                    {"startPointIndex": 2, "endPointIndex": 3, "sectionType": "SPEED_LIMIT", "maxSpeedLimitInKmh": 90}
+                  ],
+                  "guidance": {"instructions": []}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val routes = client.parseRoutesJson(json, 51.7750, 55.1000, "Оренбург")
+        assertEquals(1, routes.size)
+        val sections = routes[0].speedLimitSections
+        assertEquals(2, sections.size)
+        assertEquals(SpeedLimitSection(0, 1, 60), sections[0])
+        assertEquals(SpeedLimitSection(2, 3, 90), sections[1])
+    }
+
+    @Test
+    fun parseSnapSpeedLimitJson_handlesKmphMphAndEmpty() {
+        val kmphJson = """
+            {
+              "route": [
+                {"properties": {"id": "1", "speedLimits": {"value": 60, "unit": "kmph"}}},
+                {"properties": {"id": "2", "speedLimits": {"value": 90, "unit": "kmph"}}}
+              ]
+            }
+        """.trimIndent()
+        assertEquals(90, client.parseSnapSpeedLimitJson(kmphJson))
+
+        val mphJson = """
+            {
+              "route": [
+                {"properties": {"id": "1", "speedLimits": {"value": 35, "unit": "mph"}}}
+              ]
+            }
+        """.trimIndent()
+        // 35 mph = 56.3269 km/h -> rounds to 55
+        assertEquals(55, client.parseSnapSpeedLimitJson(mphJson))
+
+        assertNull(client.parseSnapSpeedLimitJson("""{"route":[]}"""))
+        assertNull(client.parseSnapSpeedLimitJson(""))
+    }
 }

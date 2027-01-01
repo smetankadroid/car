@@ -41,6 +41,7 @@ import com.rk3326.carlauncher.ui.components.MapCard
 import com.rk3326.carlauncher.ui.overlays.AppsSheet
 import com.rk3326.carlauncher.ui.overlays.BrightnessPopup
 import com.rk3326.carlauncher.ui.overlays.LibrarySheet
+import com.rk3326.carlauncher.ui.overlays.OfflineMapsSheet
 import com.rk3326.carlauncher.ui.overlays.OnboardingWizard
 import com.rk3326.carlauncher.ui.overlays.PlaceSearchSheet
 import com.rk3326.carlauncher.ui.overlays.SettingsDialog
@@ -75,6 +76,8 @@ fun HomeScreen(
     val nearbyCameras by viewModel.nearbyCameras.collectAsStateWithLifecycle()
     val activeAlert by viewModel.activeAlert.collectAsStateWithLifecycle()
     val speedcamInfo by viewModel.speedcamInfo.collectAsStateWithLifecycle()
+    val currentRoadSpeedLimitKmh by viewModel.currentRoadSpeedLimitKmh.collectAsStateWithLifecycle()
+    val offlineRegions by viewModel.offlineRegions.collectAsStateWithLifecycle()
 
     val pickedPoint by viewModel.pickedPoint.collectAsStateWithLifecycle()
     val routePreview by viewModel.routePreview.collectAsStateWithLifecycle()
@@ -86,6 +89,9 @@ fun HomeScreen(
     val recenterPulse by viewModel.recenterPulse.collectAsStateWithLifecycle()
     val placeResults by viewModel.placeResults.collectAsStateWithLifecycle()
     val recentDestinations by viewModel.recentDestinations.collectAsStateWithLifecycle()
+    val homePlace by viewModel.homePlace.collectAsStateWithLifecycle()
+    val workPlace by viewModel.workPlace.collectAsStateWithLifecycle()
+    val favoritePlaces by viewModel.favoritePlaces.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
 
     val apps by viewModel.apps.collectAsStateWithLifecycle()
@@ -113,12 +119,14 @@ fun HomeScreen(
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showPlaceSearch by remember { mutableStateOf(false) }
+    var showOfflineMaps by remember { mutableStateOf(false) }
     var forceShowOnboarding by remember { mutableStateOf(false) }
 
     val showOnboarding = isSettingsLoaded && (!settings.onboardingCompleted || forceShowOnboarding)
 
-    BackHandler(enabled = !showOnboarding && (showBrightness || showApps || showLibrary || showSettings || showPlaceSearch)) {
+    BackHandler(enabled = !showOnboarding && (showBrightness || showApps || showLibrary || showSettings || showPlaceSearch || showOfflineMaps)) {
         when {
+            showOfflineMaps -> showOfflineMaps = false
             showSettings -> showSettings = false
             showPlaceSearch -> showPlaceSearch = false
             showLibrary -> showLibrary = false
@@ -166,6 +174,8 @@ fun HomeScreen(
                 hasLocationPermission = hasLocationPermission,
                 nearbyCameras = nearbyCameras,
                 activeAlert = activeAlert,
+                roadSpeedLimitKmh = currentRoadSpeedLimitKmh,
+                overspeedThresholdKmh = settings.speedcamOverspeedThresholdKmh,
                 pickedPoint = pickedPoint,
                 routePreview = routePreview,
                 isPreviewLoading = isPreviewLoading,
@@ -176,7 +186,11 @@ fun HomeScreen(
                 recenterPulse = recenterPulse,
                 tomtomApiKey = settings.tomtomApiKey,
                 trafficEnabled = settings.trafficLayerEnabled,
+                incidentsEnabled = settings.incidentsLayerEnabled,
                 mapStyle = settings.mapStyle,
+                homePlace = homePlace,
+                workPlace = workPlace,
+                favoritePlaces = favoritePlaces,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
                 onSelectPreviewRoute = { idx -> viewModel.selectPreviewRoute(idx) },
@@ -187,6 +201,22 @@ fun HomeScreen(
                 onRequestOverview = { viewModel.requestRouteOverview() },
                 onToggleTraffic = { viewModel.toggleTrafficLayer() },
                 onOpenSearch = { showPlaceSearch = true },
+                onNavigateSavedPlace = { place -> viewModel.navigateToSavedPlace(place) },
+                onSavePreviewAsHome = {
+                    routePreview?.let {
+                        viewModel.saveAsHome(it.destinationName, it.destinationSubtitle, it.destLat, it.destLon)
+                    }
+                },
+                onSavePreviewAsWork = {
+                    routePreview?.let {
+                        viewModel.saveAsWork(it.destinationName, it.destinationSubtitle, it.destLat, it.destLon)
+                    }
+                },
+                onTogglePreviewFavorite = {
+                    routePreview?.let {
+                        viewModel.toggleFavorite(it.destinationName, it.destinationSubtitle, it.destLat, it.destLon)
+                    }
+                },
                 modifier = Modifier
                     .weight(mapWeight)
                     .fillMaxHeight(),
@@ -232,6 +262,9 @@ fun HomeScreen(
             PlaceSearchSheet(
                 results = placeResults,
                 recentDestinations = recentDestinations,
+                homePlace = homePlace,
+                workPlace = workPlace,
+                favorites = favoritePlaces,
                 carLat = carLocation.latitude,
                 carLon = carLocation.longitude,
                 isSearching = isSearchingPlaces,
@@ -241,6 +274,16 @@ fun HomeScreen(
                     showPlaceSearch = false
                     viewModel.selectSearchResult(place)
                 },
+                onNavigateSaved = { place ->
+                    showPlaceSearch = false
+                    viewModel.navigateToSavedPlace(place)
+                },
+                onSetHome = { place -> viewModel.saveAsHome(place.name, place.subtitle, place.lat, place.lon) },
+                onSetWork = { place -> viewModel.saveAsWork(place.name, place.subtitle, place.lat, place.lon) },
+                onSaveCurrentAsHome = { viewModel.saveCurrentLocationAs(isHome = true) },
+                onSaveCurrentAsWork = { viewModel.saveCurrentLocationAs(isHome = false) },
+                onToggleFavorite = { place -> viewModel.toggleFavorite(place.name, place.subtitle, place.lat, place.lon) },
+                onRemoveFavorite = { id -> viewModel.removeFavorite(id) },
                 onDismiss = { showPlaceSearch = false },
             )
         }
@@ -280,6 +323,7 @@ fun HomeScreen(
                 authState = authState,
                 tomtomKeyState = tomtomKeyState,
                 speedcamInfo = speedcamInfo,
+                offlineRegionsCount = offlineRegions.count { it.isComplete },
                 showBackButton = settings.fullscreenImmersive,
                 hasLocationPermission = hasLocationPermission,
                 hasNotificationPermission = hasNotificationPermission,
@@ -290,6 +334,7 @@ fun HomeScreen(
                 onSaveAndVerifyTomTomKey = { key -> viewModel.saveAndVerifyTomTomKey(key) },
                 onClearTomTomKey = { viewModel.clearTomTomKey() },
                 onToggleTrafficLayer = { enabled -> viewModel.setTrafficLayerEnabled(enabled) },
+                onToggleIncidentsLayer = { enabled -> viewModel.setIncidentsLayerEnabled(enabled) },
                 onOpenTomTomPortal = { PermissionHelper.openExternalUrl(context, TOMTOM_DEV_PORTAL_URL) },
                 onReopenOnboarding = {
                     showSettings = false
@@ -303,15 +348,38 @@ fun HomeScreen(
                 },
                 onChangeThreshold = { viewModel.setOverspeedThreshold(it) },
                 onToggleSpeedcamSound = { viewModel.setSpeedcamSoundEnabled(it) },
+                onToggleSpeedcamVoice = { viewModel.setSpeedcamVoiceEnabled(it) },
+                onChangeVoiceMargin = { viewModel.setSpeedcamVoiceMargin(it) },
                 onToggleDemoGps = { viewModel.setDemoGpsEnabled(it) },
                 onToggleFullscreen = { viewModel.setFullscreen(it) },
                 onToggleMcuDim = { viewModel.setMcuDimEnabled(it, activity?.window) },
                 onChangeMapStyle = { viewModel.setMapStyle(it) },
+                onOpenOfflineMaps = {
+                    showSettings = false
+                    showOfflineMaps = true
+                },
                 onRequestLocationPermission = onRequestLocationPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
                 onOpenHomeSettings = { PermissionHelper.openHomeLauncherSettings(context) },
                 onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showOfflineMaps) {
+            OfflineMapsSheet(
+                regions = offlineRegions,
+                currentMapStyle = settings.mapStyle,
+                carLat = carLocation.latitude,
+                carLon = carLocation.longitude,
+                showBackButton = settings.fullscreenImmersive,
+                onApplyStyle = { viewModel.setMapStyle(it) },
+                onDownloadAroundMe = { isDay -> viewModel.downloadOfflineAroundMe(isDay) },
+                onDownloadPreset = { preset, isDay -> viewModel.downloadOfflinePreset(preset, isDay) },
+                onDeleteRegion = { id -> viewModel.deleteOfflineRegion(id) },
+                onRefreshRegions = { viewModel.refreshOfflineRegions() },
+                onClearCache = { viewModel.clearOfflineAmbientCache() },
+                onDismiss = { showOfflineMaps = false },
             )
         }
 

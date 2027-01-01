@@ -65,7 +65,7 @@ import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 
-const val TOMTOM_DEV_PORTAL_URL = "https://developer.tomtom.com/"
+const val TOMTOM_DEV_PORTAL_URL = "https://my.tomtom.com/"
 
 @Composable
 fun OnboardingWizard(
@@ -535,7 +535,7 @@ private fun TomTomStep(
         }
 
         Text(
-            text = "1. Откройте developer.tomtom.com  →  2. Создайте бесплатный аккаунт  →  3. Скопируйте API Key и вставьте ниже",
+            text = "1. Откройте my.tomtom.com → Keys → API & SDK Keys  →  2. Включите: Routing API, Search API, Reverse Geocoding API, Traffic API, Map Display API, Snap to Roads API  →  3. Скопируйте ключ ниже",
             color = CarColors.TextSecondary,
             fontSize = if (compact) 11.sp else 13.sp,
         )

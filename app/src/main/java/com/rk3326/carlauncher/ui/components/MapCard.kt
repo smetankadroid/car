@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RoundaboutRight
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Straight
 import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.TurnLeft
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material.icons.rounded.TurnSlightLeft
 import androidx.compose.material.icons.rounded.TurnSlightRight
 import androidx.compose.material.icons.rounded.UTurnLeft
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +87,7 @@ import com.rk3326.carlauncher.core.navigation.NavigationRoute
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.RoutePoint
 import com.rk3326.carlauncher.core.navigation.RoutePreviewState
+import com.rk3326.carlauncher.core.navigation.SavedPlace
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.Speedcam
 import com.rk3326.carlauncher.core.system.MapStylePref
@@ -91,6 +96,7 @@ import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Center-left main card:
@@ -104,6 +110,8 @@ fun MapCard(
     hasLocationPermission: Boolean,
     nearbyCameras: List<Speedcam>,
     activeAlert: ActiveSpeedcamAlert?,
+    roadSpeedLimitKmh: Int?,
+    overspeedThresholdKmh: Int,
     pickedPoint: PickedMapPoint?,
     routePreview: RoutePreviewState?,
     isPreviewLoading: Boolean,
@@ -114,7 +122,11 @@ fun MapCard(
     recenterPulse: Int,
     tomtomApiKey: String,
     trafficEnabled: Boolean,
+    incidentsEnabled: Boolean,
     mapStyle: MapStylePref,
+    homePlace: SavedPlace?,
+    workPlace: SavedPlace?,
+    favoritePlaces: List<SavedPlace>,
     onRequestLocationPermission: () -> Unit,
     onMapTap: (Double, Double) -> Unit,
     onSelectPreviewRoute: (Int) -> Unit,
@@ -125,6 +137,10 @@ fun MapCard(
     onRequestOverview: () -> Unit,
     onToggleTraffic: () -> Unit,
     onOpenSearch: () -> Unit,
+    onNavigateSavedPlace: (SavedPlace) -> Unit,
+    onSavePreviewAsHome: () -> Unit,
+    onSavePreviewAsWork: () -> Unit,
+    onTogglePreviewFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -163,8 +179,8 @@ fun MapCard(
         mapController.setMapStyle(mapStyle)
     }
 
-    LaunchedEffect(tomtomApiKey, trafficEnabled) {
-        mapController.setTrafficOverlay(tomtomApiKey, trafficEnabled)
+    LaunchedEffect(tomtomApiKey, trafficEnabled, incidentsEnabled) {
+        mapController.setTrafficOverlay(tomtomApiKey, trafficEnabled, incidentsEnabled)
     }
 
     LaunchedEffect(effectiveCarLocation) {
@@ -285,37 +301,65 @@ fun MapCard(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top-left Speed badge
-        val isOverspeed = activeAlert?.isOverspeed == true
+        // Top-left Speed badge + Road Speed Limit Sign
+        val displayedSpeedLimit = roadSpeedLimitKmh ?: activeAlert?.camera?.speedLimitKmh?.takeIf { it > 0 }
+        val isOverspeed = activeAlert?.isOverspeed == true ||
+            (displayedSpeedLimit != null && carLocation.speedKmh > displayedSpeedLimit + overspeedThresholdKmh)
         val speedBg = if (isOverspeed) CarColors.OverspeedContainer else Color(0xEB0D1119)
         val speedBorder = if (isOverspeed) CarColors.OverspeedRed else CarColors.SurfaceBorder
         val speedTextColor = if (isOverspeed) Color(0xFFFFB4B4) else CarColors.TextPrimary
 
-        Column(
+        Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(14.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(speedBg)
-                .border(1.5.dp, speedBorder, RoundedCornerShape(22.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = carLocation.speedKmh.toString(),
-                color = speedTextColor,
-                fontSize = 38.sp,
-                fontWeight = FontWeight.ExtraBold,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-            )
-            Text(
-                text = "км/ч",
-                color = if (isOverspeed) CarColors.OverspeedRed else CarColors.TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(speedBg)
+                    .border(1.5.dp, speedBorder, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = carLocation.speedKmh.toString(),
+                    color = speedTextColor,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+                Text(
+                    text = "км/ч",
+                    color = if (isOverspeed) CarColors.OverspeedRed else CarColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+
+            if (displayedSpeedLimit != null) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(5.dp, Color(0xFFD92B2B), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = displayedSpeedLimit.toString(),
+                        color = Color(0xFF111116),
+                        fontSize = if (displayedSpeedLimit >= 100) 17.sp else 21.sp,
+                        fontWeight = FontWeight.Black,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
 
         // Top-center Active Maneuver Card + "Затем" lookahead pill (Yandex Navigator layout)
@@ -327,7 +371,7 @@ fun MapCard(
                 .align(Alignment.TopCenter)
                 .padding(
                     top = 14.dp,
-                    start = 98.dp,
+                    start = if (displayedSpeedLimit != null) 162.dp else 98.dp,
                     end = if (activeAlert != null) 196.dp else 14.dp,
                 ),
         ) {
@@ -350,16 +394,17 @@ fun MapCard(
             }
         }
 
-        // Bottom-left "Куда?" search pill (no GPS / DEMO badge!)
+        // Bottom-left "Куда?" search pill + Home/Work quick chips
         AnimatedVisibility(
             visible = routePreview == null && activeNavigation == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(14.dp),
+                .padding(start = 14.dp, end = 72.dp, bottom = 14.dp),
         ) {
             Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -385,6 +430,24 @@ fun MapCard(
                         color = CarColors.TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (homePlace != null) {
+                    QuickSavedChip(
+                        icon = Icons.Rounded.Home,
+                        label = "Дом",
+                        tint = trackColors.accent,
+                        onClick = { onNavigateSavedPlace(homePlace) },
+                    )
+                }
+
+                if (workPlace != null) {
+                    QuickSavedChip(
+                        icon = Icons.Rounded.Work,
+                        label = "Работа",
+                        tint = trackColors.accent,
+                        onClick = { onNavigateSavedPlace(workPlace) },
                     )
                 }
 
@@ -429,10 +492,17 @@ fun MapCard(
                 .padding(start = 14.dp, end = 72.dp, bottom = 14.dp),
         ) {
             routePreview?.let { preview ->
+                val isPreviewFavorite = favoritePlaces.any {
+                    abs(it.lat - preview.destLat) < 0.0005 && abs(it.lon - preview.destLon) < 0.0005
+                }
                 RoutePreviewCard(
                     preview = preview,
                     isLoading = isPreviewLoading,
+                    isFavorite = isPreviewFavorite,
                     onSelectRoute = onSelectPreviewRoute,
+                    onSaveAsHome = onSavePreviewAsHome,
+                    onSaveAsWork = onSavePreviewAsWork,
+                    onToggleFavorite = onTogglePreviewFavorite,
                     onStart = onConfirmStartNavigation,
                     onDismiss = onDismissRoutePreview,
                 )
@@ -606,10 +676,48 @@ private fun ManeuverHeaderCard(nav: ActiveNavigationState) {
 }
 
 @Composable
+private fun QuickSavedChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xEE0D131F))
+            .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = CarColors.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun RoutePreviewCard(
     preview: RoutePreviewState,
     isLoading: Boolean,
+    isFavorite: Boolean,
     onSelectRoute: (Int) -> Unit,
+    onSaveAsHome: () -> Unit,
+    onSaveAsWork: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onStart: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -718,6 +826,36 @@ private fun RoutePreviewCard(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SavePreviewChip(
+                icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                label = if (isFavorite) "В избранном" else "Избранное",
+                tint = if (isFavorite) CarColors.WarningAmber else CarColors.TextSecondary,
+                active = isFavorite,
+                onClick = onToggleFavorite,
+            )
+            SavePreviewChip(
+                icon = Icons.Rounded.Home,
+                label = "Дом",
+                tint = trackColors.accent,
+                active = false,
+                onClick = onSaveAsHome,
+            )
+            SavePreviewChip(
+                icon = Icons.Rounded.Work,
+                label = "Работа",
+                tint = trackColors.accent,
+                active = false,
+                onClick = onSaveAsWork,
+            )
+        }
+
         Button(
             onClick = onStart,
             enabled = preview.selectedRoute != null && !isLoading,
@@ -738,6 +876,43 @@ private fun RoutePreviewCard(
             Spacer(modifier = Modifier.width(8.dp))
             Text("Поехать", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun SavePreviewChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = if (active) tint.copy(alpha = 0.16f) else Color(0x12FFFFFF)
+    val border = if (active) tint.copy(alpha = 0.6f) else Color(0x1CFFFFFF)
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            color = if (active) Color.White else CarColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 

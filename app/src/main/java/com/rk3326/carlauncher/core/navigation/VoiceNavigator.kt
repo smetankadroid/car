@@ -115,6 +115,17 @@ class VoiceNavigator(context: Context) {
         speak("Вы прибыли в пункт назначения.")
     }
 
+    fun announceSpeedcam(speedLimitKmh: Int, distanceMeters: Int) {
+        if (speedLimitKmh <= 0) return
+        val rounded = ((distanceMeters + 25) / 50) * 50
+        val text = if (rounded >= 200) {
+            "Через ${formatMetersRu(rounded)} камера на $speedLimitKmh, снизьте скорость."
+        } else {
+            "Впереди камера на $speedLimitKmh, снизьте скорость."
+        }
+        speak(text)
+    }
+
     fun speak(text: String) {
         if (_isMuted.value || !isReady) return
         runCatching {

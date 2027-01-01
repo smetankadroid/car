@@ -1,8 +1,25 @@
 package com.rk3326.carlauncher.core.navigation
 
+import kotlinx.serialization.Serializable
+
 data class RoutePoint(
     val lat: Double,
     val lon: Double,
+)
+
+@Serializable
+data class SavedPlace(
+    val id: String,
+    val name: String,
+    val subtitle: String = "",
+    val lat: Double,
+    val lon: Double,
+)
+
+data class SpeedLimitSection(
+    val startPointIndex: Int,
+    val endPointIndex: Int,
+    val speedLimitKmh: Int,
 )
 
 enum class ManeuverType {
@@ -40,6 +57,7 @@ data class NavigationRoute(
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
     val trafficDelaySeconds: Int = 0,
+    val speedLimitSections: List<SpeedLimitSection> = emptyList(),
 )
 
 sealed interface TomTomKeyState {
@@ -81,6 +99,7 @@ data class ActiveNavigationState(
     val snappedLon: Double = 0.0,
     val snappedBearingDeg: Float? = null,
     val remainingGeometry: List<RoutePoint> = emptyList(),
+    val currentSpeedLimitKmh: Int? = null,
 )
 
 data class PlaceSearchResult(

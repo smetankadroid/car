@@ -13,7 +13,7 @@ class SpeedcamSpatialIndex(
     cameras: List<Speedcam> = emptyList(),
     private val cellDeg: Double = DEFAULT_CELL_DEG,
 ) {
-    private val buckets = HashMap<Long, MutableList<Speedcam>>()
+    private val buckets = HashMap<Long, MutableList<Speedcam>>((cameras.size / 3).coerceIn(64, 32_768))
     val size: Int = cameras.size
 
     init {

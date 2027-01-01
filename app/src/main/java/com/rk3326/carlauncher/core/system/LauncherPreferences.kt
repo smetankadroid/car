@@ -17,10 +17,13 @@ private val Context.carLauncherDataStore: DataStore<Preferences> by preferencesD
     name = "car_launcher_prefs",
 )
 
-enum class MapStylePref(val labelRu: String) {
-    DARK_AUTO("Тёмная"),
-    DARK_RASTER("Тёмная растр"),
-    DAY_OSM("Дневная OSM"),
+enum class MapStylePref(val labelRu: String, val isDay: Boolean) {
+    DARK_AUTO("Тёмная вектор", false),
+    DAY_VECTOR("Дневная вектор", true),
+    TOMTOM_DARK("TomTom тёмная", false),
+    TOMTOM_DAY("TomTom дневная", true),
+    DARK_RASTER("Тёмная растр", false),
+    DAY_OSM("Дневная OSM", true),
 }
 
 data class LauncherSettings(
@@ -28,6 +31,8 @@ data class LauncherSettings(
     val fullscreenImmersive: Boolean = true,
     val speedcamOverspeedThresholdKmh: Int = 20,
     val speedcamSoundEnabled: Boolean = true,
+    val speedcamVoiceEnabled: Boolean = true,
+    val speedcamVoiceMarginKmh: Int = 10,
     val importedSpeedcamName: String? = null,
     val brightnessLevel: Float = 0.85f,
     val mcuSoftwareDimEnabled: Boolean = true,
@@ -39,7 +44,11 @@ data class LauncherSettings(
     val lastKnownLon: Double? = null,
     val tomtomApiKey: String = "",
     val trafficLayerEnabled: Boolean = true,
+    val incidentsLayerEnabled: Boolean = true,
     val onboardingCompleted: Boolean = false,
+    val homePlaceJson: String = "",
+    val workPlaceJson: String = "",
+    val favoritePlacesJson: String = "",
 )
 
 class LauncherPreferences(private val context: Context) {
@@ -49,6 +58,8 @@ class LauncherPreferences(private val context: Context) {
         val FULLSCREEN = booleanPreferencesKey("fullscreen_immersive")
         val OVERSPEED_THRESHOLD = intPreferencesKey("speedcam_overspeed_threshold")
         val SPEEDCAM_SOUND = booleanPreferencesKey("speedcam_sound_enabled")
+        val SPEEDCAM_VOICE_ENABLED = booleanPreferencesKey("speedcam_voice_enabled")
+        val SPEEDCAM_VOICE_MARGIN = intPreferencesKey("speedcam_voice_margin")
         val SPEEDCAM_FILE_NAME = stringPreferencesKey("speedcam_file_name")
         val BRIGHTNESS = floatPreferencesKey("brightness_level")
         val MCU_DIM = booleanPreferencesKey("mcu_software_dim_enabled")
@@ -60,7 +71,11 @@ class LauncherPreferences(private val context: Context) {
         val LAST_KNOWN_LON = doublePreferencesKey("last_known_lon")
         val TOMTOM_API_KEY = stringPreferencesKey("tomtom_api_key")
         val TRAFFIC_ENABLED = booleanPreferencesKey("traffic_layer_enabled")
+        val INCIDENTS_ENABLED = booleanPreferencesKey("incidents_layer_enabled")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val HOME_PLACE_JSON = stringPreferencesKey("home_place_json")
+        val WORK_PLACE_JSON = stringPreferencesKey("work_place_json")
+        val FAVORITE_PLACES_JSON = stringPreferencesKey("favorite_places_json")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
@@ -74,6 +89,8 @@ class LauncherPreferences(private val context: Context) {
             fullscreenImmersive = prefs[Keys.FULLSCREEN] ?: true,
             speedcamOverspeedThresholdKmh = prefs[Keys.OVERSPEED_THRESHOLD] ?: 20,
             speedcamSoundEnabled = prefs[Keys.SPEEDCAM_SOUND] ?: true,
+            speedcamVoiceEnabled = prefs[Keys.SPEEDCAM_VOICE_ENABLED] ?: true,
+            speedcamVoiceMarginKmh = prefs[Keys.SPEEDCAM_VOICE_MARGIN] ?: 10,
             importedSpeedcamName = prefs[Keys.SPEEDCAM_FILE_NAME],
             brightnessLevel = (prefs[Keys.BRIGHTNESS] ?: 0.85f).coerceIn(0.05f, 1.0f),
             mcuSoftwareDimEnabled = prefs[Keys.MCU_DIM] ?: true,
@@ -85,7 +102,11 @@ class LauncherPreferences(private val context: Context) {
             lastKnownLon = prefs[Keys.LAST_KNOWN_LON],
             tomtomApiKey = prefs[Keys.TOMTOM_API_KEY].orEmpty(),
             trafficLayerEnabled = prefs[Keys.TRAFFIC_ENABLED] ?: true,
+            incidentsLayerEnabled = prefs[Keys.INCIDENTS_ENABLED] ?: true,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            homePlaceJson = prefs[Keys.HOME_PLACE_JSON].orEmpty(),
+            workPlaceJson = prefs[Keys.WORK_PLACE_JSON].orEmpty(),
+            favoritePlacesJson = prefs[Keys.FAVORITE_PLACES_JSON].orEmpty(),
         )
     }
 
@@ -103,6 +124,14 @@ class LauncherPreferences(private val context: Context) {
 
     suspend fun setSpeedcamSoundEnabled(enabled: Boolean) {
         context.carLauncherDataStore.edit { it[Keys.SPEEDCAM_SOUND] = enabled }
+    }
+
+    suspend fun setSpeedcamVoiceEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.SPEEDCAM_VOICE_ENABLED] = enabled }
+    }
+
+    suspend fun setSpeedcamVoiceMarginKmh(marginKmh: Int) {
+        context.carLauncherDataStore.edit { it[Keys.SPEEDCAM_VOICE_MARGIN] = marginKmh }
     }
 
     suspend fun setImportedSpeedcamName(name: String?) {
@@ -140,8 +169,24 @@ class LauncherPreferences(private val context: Context) {
         context.carLauncherDataStore.edit { it[Keys.TRAFFIC_ENABLED] = enabled }
     }
 
+    suspend fun setIncidentsLayerEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.INCIDENTS_ENABLED] = enabled }
+    }
+
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.carLauncherDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setHomePlaceJson(json: String) {
+        context.carLauncherDataStore.edit { it[Keys.HOME_PLACE_JSON] = json }
+    }
+
+    suspend fun setWorkPlaceJson(json: String) {
+        context.carLauncherDataStore.edit { it[Keys.WORK_PLACE_JSON] = json }
+    }
+
+    suspend fun setFavoritePlacesJson(json: String) {
+        context.carLauncherDataStore.edit { it[Keys.FAVORITE_PLACES_JSON] = json }
     }
 
     suspend fun setLastKnownLocation(lat: Double, lon: Double) {

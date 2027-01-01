@@ -1,14 +1,24 @@
 package com.rk3326.carlauncher.core.speedcam
 
-enum class SpeedcamType(val code: Int, val labelRu: String) {
-    STATIC_CAMERA(1, "Камера скорости"),
-    RED_LIGHT_CAMERA(2, "Светофор + скорость"),
-    SPEED_CONTROL_SECTION(3, "Контроль средней скорости"),
-    MOBILE_CAMERA(4, "Мобильная засада"),
-    RAILWAY_CROSSING(5, "Ж/Д переезд"),
-    BUS_LANE_CAMERA(6, "Полоса ОТ"),
-    AVERAGE_SPEED_END(7, "Конец участка контроля"),
-    UNKNOWN(0, "Камера"),
+enum class SpeedcamType(
+    val code: Int,
+    val labelRu: String,
+    val isCamera: Boolean = true,
+) {
+    STATIC_CAMERA(1, "Камера скорости", true),
+    RED_LIGHT_CAMERA(2, "Светофор + скорость", true),
+    SPEED_CONTROL_SECTION(3, "Контроль средней скорости", true),
+    MOBILE_CAMERA(4, "Мобильная засада", true),
+    RAILWAY_CROSSING(5, "Камера / переезд", true),
+    BUS_LANE_CAMERA(6, "Полоса ОТ", true),
+    AVERAGE_SPEED_END(7, "Конец участка контроля", true),
+    HIGH_ACCIDENT_ZONE(8, "Опасный участок", false),
+    SCHOOL_ZONE(9, "Школьная зона", false),
+    TOWN_ENTRY(10, "Населённый пункт", false),
+    RED_LIGHT_SPEED_CAMERA(11, "Светофор + скорость", true),
+    TOLL_BOOTH(12, "Пункт оплаты", false),
+    DANGEROUS_AREA(31, "Опасная зона", false),
+    UNKNOWN(0, "Камера", true),
     ;
 
     companion object {
@@ -54,6 +64,7 @@ data class ActiveSpeedcamAlert(
     val currentSpeedKmh: Int,
     val excessKmh: Int,
     val soundEvent: SpeedcamSoundEvent = SpeedcamSoundEvent.NONE,
+    val shouldSpeakWarning: Boolean = false,
 )
 
 data class SpeedcamDatasetInfo(

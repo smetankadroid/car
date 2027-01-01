@@ -13,8 +13,8 @@ android {
         applicationId = "com.rk3326.carlauncher"
         minSdk = 28
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -67,6 +67,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/INDEX.LIST"
         }
+    }
+
+    androidResources {
+        noCompress += "dat"
     }
 
     testOptions {

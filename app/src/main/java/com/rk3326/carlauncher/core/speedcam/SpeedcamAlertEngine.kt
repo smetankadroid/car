@@ -12,13 +12,16 @@ class SpeedcamAlertEngine(
     private val forwardConeDeg: Double = 55.0,
     private val approachCooldownMs: Long = 30_000L,
     private val overspeedCooldownMs: Long = 4_000L,
+    private val voiceCooldownMs: Long = 25_000L,
 ) {
     private val lastApproachAlertMs = HashMap<Long, Long>()
     private val lastOverspeedAlertMs = HashMap<Long, Long>()
+    private val lastVoiceAlertMs = HashMap<Long, Long>()
 
     fun reset() {
         lastApproachAlertMs.clear()
         lastOverspeedAlertMs.clear()
+        lastVoiceAlertMs.clear()
     }
 
     fun evaluate(
@@ -29,6 +32,7 @@ class SpeedcamAlertEngine(
         speedKmh: Int,
         overspeedThresholdKmh: Int,
         nowMs: Long,
+        voiceMarginKmh: Int = 10,
     ): ActiveSpeedcamAlert? {
         if (index.size == 0) return null
 
@@ -39,6 +43,7 @@ class SpeedcamAlertEngine(
         var bestDistance = Double.MAX_VALUE
 
         for (cam in nearby) {
+            if (!cam.type.isCamera) continue
             if (!GeoMath.matchesCameraDirection(carBearingDeg, cam, directionToleranceDeg)) continue
             if (!GeoMath.isCameraAhead(carLat, carLon, carBearingDeg, cam, forwardConeDeg)) continue
 
@@ -77,6 +82,19 @@ class SpeedcamAlertEngine(
             }
         }
 
+        val exceedsVoiceThreshold = hasLimit && speedKmh >= (camera.speedLimitKmh + voiceMarginKmh)
+        val shouldSpeak = if (exceedsVoiceThreshold) {
+            val lastVoice = lastVoiceAlertMs[camera.id] ?: -voiceCooldownMs
+            if (nowMs - lastVoice >= voiceCooldownMs) {
+                lastVoiceAlertMs[camera.id] = nowMs
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+
         return ActiveSpeedcamAlert(
             camera = camera,
             distanceMeters = distanceM,
@@ -84,6 +102,7 @@ class SpeedcamAlertEngine(
             currentSpeedKmh = speedKmh,
             excessKmh = excess.coerceAtLeast(0),
             soundEvent = soundEvent,
+            shouldSpeakWarning = shouldSpeak,
         )
     }
 }

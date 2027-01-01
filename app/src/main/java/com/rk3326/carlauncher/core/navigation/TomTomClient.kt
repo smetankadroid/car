@@ -23,7 +23,46 @@ data class TomTomRouteDto(
     val summary: TomTomSummaryDto? = null,
     val legs: List<TomTomLegDto> = emptyList(),
     val guidance: TomTomGuidanceDto? = null,
+    val sections: List<TomTomSectionDto> = emptyList(),
 )
+
+@Serializable
+data class TomTomSectionDto(
+    val startPointIndex: Int = 0,
+    val endPointIndex: Int = 0,
+    val sectionType: String = "",
+    val maxSpeedLimitInKmh: Int? = null,
+)
+
+// --- TomTom Snap to Roads v1 DTOs ---
+
+@Serializable
+data class TomTomSnapResponse(
+    val route: List<TomTomSnapElementDto> = emptyList(),
+)
+
+@Serializable
+data class TomTomSnapElementDto(
+    val properties: TomTomSnapPropertiesDto? = null,
+)
+
+@Serializable
+data class TomTomSnapPropertiesDto(
+    val speedLimits: TomTomSpeedLimitDto? = null,
+)
+
+@Serializable
+data class TomTomSpeedLimitDto(
+    val value: Int = 0,
+    val unit: String = "kmph",
+    val type: String = "",
+)
+
+sealed interface RoadSpeedLimitResult {
+    data class Available(val speedLimitKmh: Int?) : RoadSpeedLimitResult
+    data object Forbidden : RoadSpeedLimitResult
+    data object Failed : RoadSpeedLimitResult
+}
 
 @Serializable
 data class TomTomSummaryDto(
@@ -177,6 +216,7 @@ class TomTomClient(
                 .addQueryParameter("travelMode", "car")
                 .addQueryParameter("routeRepresentation", "polyline")
                 .addQueryParameter("computeTravelTimeFor", "all")
+                .addQueryParameter("sectionType", "speedLimit")
             if (headingDeg != null) {
                 val normalized = ((headingDeg.roundToInt() % 360) + 360) % 360
                 urlBuilder.addQueryParameter("vehicleHeading", normalized.toString())
@@ -261,6 +301,64 @@ class TomTomClient(
         }.getOrNull()
     }
 
+    suspend fun fetchRoadSpeedLimit(
+        apiKey: String,
+        prevLat: Double,
+        prevLon: Double,
+        prevHeadingDeg: Float,
+        currLat: Double,
+        currLon: Double,
+        currHeadingDeg: Float,
+    ): RoadSpeedLimitResult = withContext(Dispatchers.IO) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) return@withContext RoadSpeedLimitResult.Failed
+        runCatching {
+            val p1 = String.format(Locale.US, "%.6f,%.6f", prevLon, prevLat)
+            val p2 = String.format(Locale.US, "%.6f,%.6f", currLon, currLat)
+            val h1 = ((prevHeadingDeg.roundToInt() % 360) + 360) % 360
+            val h2 = ((currHeadingDeg.roundToInt() % 360) + 360) % 360
+            val url = "https://api.tomtom.com/snapToRoads/1".toHttpUrl().newBuilder()
+                .addQueryParameter("key", trimmed)
+                .addQueryParameter("points", "$p1;$p2")
+                .addQueryParameter("headings", "$h1;$h2")
+                .addQueryParameter("fields", "{route{properties{id,speedLimits{value,unit,type}}}}")
+                .addQueryParameter("vehicleType", "PassengerCar")
+                .addQueryParameter("measurementSystem", "metric")
+                .addQueryParameter("offroadMargin", "50")
+                .build()
+
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .get()
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                when (response.code) {
+                    401, 403 -> RoadSpeedLimitResult.Forbidden
+                    in 200..299 -> {
+                        val body = response.body?.string().orEmpty()
+                        RoadSpeedLimitResult.Available(parseSnapSpeedLimitJson(body))
+                    }
+                    else -> RoadSpeedLimitResult.Failed
+                }
+            }
+        }.getOrElse { RoadSpeedLimitResult.Failed }
+    }
+
+    internal fun parseSnapSpeedLimitJson(body: String): Int? {
+        if (body.isBlank()) return null
+        val parsed = runCatching { json.decodeFromString<TomTomSnapResponse>(body) }.getOrNull() ?: return null
+        val lastLimit = parsed.route
+            .mapNotNull { it.properties?.speedLimits }
+            .lastOrNull { it.value > 0 } ?: return null
+        return if (lastLimit.unit.equals("mph", ignoreCase = true)) {
+            ((lastLimit.value * 1.60934) / 5.0).roundToInt() * 5
+        } else {
+            lastLimit.value
+        }
+    }
+
     internal fun parseRoutesJson(
         body: String,
         destLat: Double,
@@ -302,6 +400,19 @@ class TomTomClient(
                 )
             }
 
+            val speedSections = dto.sections.mapNotNull { sec ->
+                val limit = sec.maxSpeedLimitInKmh
+                if (sec.sectionType.equals("SPEED_LIMIT", ignoreCase = true) && limit != null && limit > 0) {
+                    SpeedLimitSection(
+                        startPointIndex = sec.startPointIndex,
+                        endPointIndex = sec.endPointIndex,
+                        speedLimitKmh = limit,
+                    )
+                } else {
+                    null
+                }
+            }
+
             NavigationRoute(
                 destinationName = destinationName,
                 destLat = destLat,
@@ -311,6 +422,7 @@ class TomTomClient(
                 totalDistanceMeters = summary.lengthInMeters,
                 totalDurationSeconds = summary.travelTimeInSeconds,
                 trafficDelaySeconds = summary.trafficDelayInSeconds.coerceAtLeast(0),
+                speedLimitSections = speedSections,
             )
         }.sortedBy { it.totalDurationSeconds }.take(3)
     }

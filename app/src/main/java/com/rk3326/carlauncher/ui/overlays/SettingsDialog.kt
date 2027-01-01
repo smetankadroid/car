@@ -60,6 +60,7 @@ fun SettingsDialog(
     authState: AuthState,
     tomtomKeyState: TomTomKeyState,
     speedcamInfo: SpeedcamDatasetInfo,
+    offlineRegionsCount: Int,
     showBackButton: Boolean,
     hasLocationPermission: Boolean,
     hasNotificationPermission: Boolean,
@@ -70,6 +71,7 @@ fun SettingsDialog(
     onSaveAndVerifyTomTomKey: (String) -> Unit,
     onClearTomTomKey: () -> Unit,
     onToggleTrafficLayer: (Boolean) -> Unit,
+    onToggleIncidentsLayer: (Boolean) -> Unit,
     onOpenTomTomPortal: () -> Unit,
     onReopenOnboarding: () -> Unit,
     onPickSpeedcamFile: () -> Unit,
@@ -77,10 +79,13 @@ fun SettingsDialog(
     onTestSpeedcamAlert: () -> Unit,
     onChangeThreshold: (Int) -> Unit,
     onToggleSpeedcamSound: (Boolean) -> Unit,
+    onToggleSpeedcamVoice: (Boolean) -> Unit,
+    onChangeVoiceMargin: (Int) -> Unit,
     onToggleDemoGps: (Boolean) -> Unit,
     onToggleFullscreen: (Boolean) -> Unit,
     onToggleMcuDim: (Boolean) -> Unit,
     onChangeMapStyle: (MapStylePref) -> Unit,
+    onOpenOfflineMaps: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenWriteSettings: () -> Unit,
@@ -178,7 +183,7 @@ fun SettingsDialog(
                             value = tomtomInput,
                             onValueChange = { tomtomInput = it },
                             label = { Text("TomTom API Key") },
-                            placeholder = { Text("Бесплатный ключ с developer.tomtom.com") },
+                            placeholder = { Text("Бесплатный ключ с my.tomtom.com") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -238,6 +243,12 @@ fun SettingsDialog(
                             subtitle = "Цветные линии загруженности дорог поверх карты (при наличии ключа)",
                             checked = settings.trafficLayerEnabled,
                             onCheckedChange = onToggleTrafficLayer,
+                        )
+                        SwitchRow(
+                            title = "ДТП, перекрытия и дорожные работы",
+                            subtitle = "Иконки дорожных событий TomTom поверх пробок",
+                            checked = settings.incidentsLayerEnabled,
+                            onCheckedChange = onToggleIncidentsLayer,
                         )
                     }
 
@@ -352,7 +363,7 @@ fun SettingsDialog(
                                     .height(42.dp),
                                 shape = RoundedCornerShape(14.dp),
                             ) {
-                                Text("Сбросить к демо-базе")
+                                Text("Вернуть встроенную базу РФ")
                             }
                         }
 
@@ -388,8 +399,37 @@ fun SettingsDialog(
                             onCheckedChange = onToggleSpeedcamSound,
                         )
                         SwitchRow(
+                            title = "Голосовые предупреждения о камерах (TTS)",
+                            subtitle = "Говорить только при превышении лимита камеры (напр., +10 → от 70 на камере 60)",
+                            checked = settings.speedcamVoiceEnabled,
+                            onCheckedChange = onToggleSpeedcamVoice,
+                        )
+                        if (settings.speedcamVoiceEnabled) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(0, 10, 15, 20).forEach { margin ->
+                                    val selected = settings.speedcamVoiceMarginKmh == margin
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                            .clickable { onChangeVoiceMargin(margin) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (margin == 0) "0" else "+$margin",
+                                            color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        SwitchRow(
                             title = "Демо GPS-маршрут (симуляция движения)",
-                            subtitle = "Проезд по Москве мимо демо-камер для теста в помещении",
+                            subtitle = "Проезд по Москве для теста в помещении",
                             checked = settings.demoGpsEnabled,
                             onCheckedChange = onToggleDemoGps,
                         )
@@ -422,27 +462,50 @@ fun SettingsDialog(
                             color = CarColors.TextSecondary,
                             fontSize = 13.sp,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MapStylePref.entries.forEach { style ->
-                                val selected = settings.mapStyle == style
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(46.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                        .clickable { onChangeMapStyle(style) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = style.labelRu,
-                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
+                        val styleRows = listOf(
+                            listOf(MapStylePref.DARK_AUTO, MapStylePref.DAY_VECTOR, MapStylePref.TOMTOM_DARK),
+                            listOf(MapStylePref.TOMTOM_DAY, MapStylePref.DARK_RASTER, MapStylePref.DAY_OSM),
+                        )
+                        styleRows.forEach { rowStyles ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowStyles.forEach { style ->
+                                    val selected = settings.mapStyle == style
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                            .clickable { onChangeMapStyle(style) }
+                                            .padding(horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = style.labelRu,
+                                            color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOfflineMaps,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text(
+                                text = if (offlineRegionsCount > 0) {
+                                    "Офлайн-карты (скачано: $offlineRegionsCount)"
+                                } else {
+                                    "Офлайн-карты (скачать регион)"
+                                },
+                                maxLines = 1,
+                            )
                         }
                     }
 

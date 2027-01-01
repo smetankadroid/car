@@ -1,8 +1,11 @@
 package com.rk3326.carlauncher.core.speedcam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.util.zip.GZIPInputStream
 
 class SpeedcamParserTest {
 
@@ -40,6 +43,62 @@ class SpeedcamParserTest {
         assertEquals(SpeedcamType.RED_LIGHT_CAMERA, cams[2].type)
         assertEquals(DirectionType.ALL, cams[2].dirType)
         assertEquals(330, cams[2].directionDeg) // -30 normalized
+    }
+
+    @Test
+    fun parsesOpenSpeedcamCodesAndMarksNonCameras() {
+        val raw = """
+            55.1000,51.7600,8,40,0,0
+            55.1100,51.7600,9,20,0,0
+            55.1200,51.7600,10,60,0,0
+            55.1300,51.7600,11,60,1,90
+            55.1400,51.7600,12,30,0,0
+            55.1500,51.7600,31,50,0,0
+        """.trimIndent()
+
+        val parsed = SpeedcamParser.parse(raw)
+        assertEquals(6, parsed.size)
+
+        assertEquals(SpeedcamType.HIGH_ACCIDENT_ZONE, parsed[0].type)
+        assertFalse(parsed[0].type.isCamera)
+
+        assertEquals(SpeedcamType.SCHOOL_ZONE, parsed[1].type)
+        assertFalse(parsed[1].type.isCamera)
+
+        assertEquals(SpeedcamType.TOWN_ENTRY, parsed[2].type)
+        assertFalse(parsed[2].type.isCamera)
+
+        assertEquals(SpeedcamType.RED_LIGHT_SPEED_CAMERA, parsed[3].type)
+        assertTrue(parsed[3].type.isCamera)
+
+        assertEquals(SpeedcamType.TOLL_BOOTH, parsed[4].type)
+        assertFalse(parsed[4].type.isCamera)
+
+        assertEquals(SpeedcamType.DANGEROUS_AREA, parsed[5].type)
+        assertFalse(parsed[5].type.isCamera)
+    }
+
+    @Test
+    fun bundledRussiaSpeedcamAssetParsesCleanlyAndIncludesOrenburg() {
+        val assetFile = File("src/main/assets/speedcam_ru.dat")
+            .takeIf { it.exists() }
+            ?: File("app/src/main/assets/speedcam_ru.dat")
+        assertTrue("Expected bundled speedcam_ru.dat at ${assetFile.path}", assetFile.exists())
+
+        val all = GZIPInputStream(assetFile.inputStream().buffered()).use { gz ->
+            gz.bufferedReader(Charsets.UTF_8).use { reader ->
+                SpeedcamParser.parse(reader)
+            }
+        }
+        assertTrue("Expected >100k records, got ${all.size}", all.size > 100_000)
+
+        val cameras = all.filter { it.type.isCamera }
+        assertTrue("Expected >70k cameras, got ${cameras.size}", cameras.size > 70_000)
+
+        val orenburgCount = cameras.count {
+            it.latitude in 50.5..54.5 && it.longitude in 50.5..62.0
+        }
+        assertTrue("Expected >1k Orenburg cameras, got $orenburgCount", orenburgCount > 1_000)
     }
 
     @Test

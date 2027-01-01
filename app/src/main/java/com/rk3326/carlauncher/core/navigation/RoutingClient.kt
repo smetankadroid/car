@@ -316,11 +316,48 @@ class RoutingClient(
     @Volatile
     private var tomTomApiKey: String = ""
 
+    @Volatile
+    private var snapToRoadsForbidden: Boolean = false
+
     fun setTomTomApiKey(key: String) {
-        tomTomApiKey = key.trim()
+        val trimmed = key.trim()
+        if (trimmed != tomTomApiKey) {
+            snapToRoadsForbidden = false
+        }
+        tomTomApiKey = trimmed
     }
 
     suspend fun validateTomTomKey(key: String): Result<Unit> = tomTomClient.validateApiKey(key)
+
+    suspend fun fetchRoadSpeedLimit(
+        prevLat: Double,
+        prevLon: Double,
+        prevHeadingDeg: Float,
+        currLat: Double,
+        currLon: Double,
+        currHeadingDeg: Float,
+    ): Int? {
+        val key = tomTomApiKey
+        if (key.isBlank() || snapToRoadsForbidden) return null
+        return when (
+            val result = tomTomClient.fetchRoadSpeedLimit(
+                apiKey = key,
+                prevLat = prevLat,
+                prevLon = prevLon,
+                prevHeadingDeg = prevHeadingDeg,
+                currLat = currLat,
+                currLon = currLon,
+                currHeadingDeg = currHeadingDeg,
+            )
+        ) {
+            is RoadSpeedLimitResult.Available -> result.speedLimitKmh
+            RoadSpeedLimitResult.Forbidden -> {
+                snapToRoadsForbidden = true
+                null
+            }
+            RoadSpeedLimitResult.Failed -> null
+        }
+    }
 
     suspend fun fetchDrivingRoute(
         fromLat: Double,

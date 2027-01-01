@@ -25,6 +25,7 @@ import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.module.http.HttpRequestUtil
+import org.maplibre.android.offline.OfflineManager
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
@@ -45,8 +46,9 @@ import kotlin.math.abs
  * Low-overhead 2D MapLibre Native implementation optimized for RK3326 / Mali-G31:
  * - Strictly `SurfaceView` (`textureMode(false)`).
  * - Strictly 2D (`tilt = 0`, tilt gestures disabled, pitch clamped to `0.0`).
- * - Default: OpenFreeMap Dark 2D vector style with automatic fallback to ArcGIS Dark Gray raster.
- * - Optional live TomTom traffic flow raster overlay placed underneath routes & markers.
+ * - Supports OpenFreeMap Dark/Bright vector styles, TomTom Night/Day raster tiles (with key),
+ *   ArcGIS Dark Gray raster, and OSM Day raster.
+ * - Optional live TomTom traffic flow + incidents raster overlays placed underneath routes & markers.
  * - Multi-route rendering, lower-third navigator camera padding, speed-adaptive zoom,
  *   stationary camera jitter guard, overview fitting, destination pin, and tap picking.
  */
@@ -65,6 +67,7 @@ class MapLibreMapController(
 
     private var trafficApiKey: String = ""
     private var trafficEnabled: Boolean = false
+    private var incidentsEnabled: Boolean = true
     private var appliedTrafficSignature: String = ""
 
     private var lastCarLocation: CarLocation? = null
@@ -94,6 +97,7 @@ class MapLibreMapController(
     val mapView: MapView = run {
         MapLibre.getInstance(context.applicationContext)
         ensureHttpClientConfigured()
+        ensureOfflineCacheConfigured(context.applicationContext)
         val options = MapLibreMapOptions.createFromAttributes(context)
             .textureMode(false) // CRITICAL: SurfaceView, NOT TextureView
             .compassEnabled(false)
@@ -115,9 +119,16 @@ class MapLibreMapController(
 
     init {
         mapView.addOnDidFailLoadingMapListener {
-            if (currentStylePref == MapStylePref.DARK_AUTO && !styleLoaded && !didFallbackToRaster) {
+            if (!styleLoaded && !didFallbackToRaster) {
                 didFallbackToRaster = true
-                applyStyle(MapStylePref.DARK_RASTER)
+                val fallback = when (currentStylePref) {
+                    MapStylePref.DARK_AUTO -> MapStylePref.DARK_RASTER
+                    MapStylePref.DAY_VECTOR -> MapStylePref.DAY_OSM
+                    MapStylePref.TOMTOM_DARK -> MapStylePref.DARK_RASTER
+                    MapStylePref.TOMTOM_DAY -> MapStylePref.DAY_OSM
+                    else -> return@addOnDidFailLoadingMapListener
+                }
+                applyStyle(fallback)
             }
         }
 
@@ -440,49 +451,84 @@ class MapLibreMapController(
         applyStyle(style)
     }
 
-    override fun setTrafficOverlay(apiKey: String, enabled: Boolean) {
-        trafficApiKey = apiKey.trim()
+    override fun setTrafficOverlay(apiKey: String, enabled: Boolean, incidentsEnabled: Boolean) {
+        val newKey = apiKey.trim()
+        val keyChanged = newKey != trafficApiKey
+        trafficApiKey = newKey
         trafficEnabled = enabled
+        this.incidentsEnabled = incidentsEnabled
+        if (keyChanged && (currentStylePref == MapStylePref.TOMTOM_DARK || currentStylePref == MapStylePref.TOMTOM_DAY)) {
+            appliedTrafficSignature = ""
+            applyStyle(currentStylePref)
+            return
+        }
         if (!styleLoaded) return
         val style = map?.style ?: return
         syncTrafficLayer(style)
     }
 
     private fun syncTrafficLayer(style: Style) {
-        val flowStyle = if (currentStylePref == MapStylePref.DAY_OSM) "relative0" else "relative0-dark"
-        val signature = if (trafficEnabled && trafficApiKey.isNotBlank()) {
-            "$flowStyle|$trafficApiKey"
+        val isDay = currentStylePref.isDay
+        val flowStyle = if (isDay) "relative0" else "relative0-dark"
+        val incidentStyle = if (isDay) "s0" else "s0-dark"
+        val showFlow = trafficEnabled && trafficApiKey.isNotBlank()
+        val showIncidents = incidentsEnabled && trafficApiKey.isNotBlank()
+        val signature = if (showFlow || showIncidents) {
+            "$flowStyle|$showFlow|$incidentStyle|$showIncidents|$trafficApiKey"
         } else {
             ""
         }
-        if (signature == appliedTrafficSignature && (signature.isEmpty() || style.getLayer(TRAFFIC_LAYER_ID) != null)) {
+        val flowPresent = !showFlow || style.getLayer(TRAFFIC_LAYER_ID) != null
+        val incidentsPresent = !showIncidents || style.getLayer(INCIDENTS_LAYER_ID) != null
+        if (signature == appliedTrafficSignature && flowPresent && incidentsPresent) {
             return
         }
         appliedTrafficSignature = signature
 
+        runCatching { style.removeLayer(INCIDENTS_LAYER_ID) }
+        runCatching { style.removeSource(INCIDENTS_SOURCE_ID) }
         runCatching { style.removeLayer(TRAFFIC_LAYER_ID) }
         runCatching { style.removeSource(TRAFFIC_SOURCE_ID) }
 
-        if (signature.isEmpty()) return
-
-        runCatching {
-            val tileUrl =
-                "https://api.tomtom.com/traffic/map/4/tile/flow/$flowStyle/{z}/{x}/{y}.png?key=$trafficApiKey&tileSize=256"
-            val tileSet = TileSet("2.1.0", tileUrl).apply {
-                minZoom = 6f
-                maxZoom = 20f
+        if (showFlow) {
+            runCatching {
+                val flowUrl =
+                    "https://api.tomtom.com/traffic/map/4/tile/flow/$flowStyle/{z}/{x}/{y}.png?key=$trafficApiKey&tileSize=256"
+                val tileSet = TileSet("2.1.0", flowUrl).apply {
+                    minZoom = 6f
+                    maxZoom = 20f
+                }
+                style.addSource(RasterSource(TRAFFIC_SOURCE_ID, tileSet, 256))
+                val trafficLayer = RasterLayer(TRAFFIC_LAYER_ID, TRAFFIC_SOURCE_ID).withProperties(
+                    PropertyFactory.rasterOpacity(0.88f),
+                    PropertyFactory.rasterFadeDuration(150f),
+                )
+                if (style.getLayer(ALT_ROUTE_CASING_LAYER_ID) != null) {
+                    style.addLayerBelow(trafficLayer, ALT_ROUTE_CASING_LAYER_ID)
+                } else {
+                    style.addLayer(trafficLayer)
+                }
             }
-            val source = RasterSource(TRAFFIC_SOURCE_ID, tileSet, 256)
-            style.addSource(source)
+        }
 
-            val trafficLayer = RasterLayer(TRAFFIC_LAYER_ID, TRAFFIC_SOURCE_ID).withProperties(
-                PropertyFactory.rasterOpacity(0.88f),
-                PropertyFactory.rasterFadeDuration(150f),
-            )
-            if (style.getLayer(ALT_ROUTE_CASING_LAYER_ID) != null) {
-                style.addLayerBelow(trafficLayer, ALT_ROUTE_CASING_LAYER_ID)
-            } else {
-                style.addLayer(trafficLayer)
+        if (showIncidents) {
+            runCatching {
+                val incidentsUrl =
+                    "https://api.tomtom.com/traffic/map/4/tile/incidents/$incidentStyle/{z}/{x}/{y}.png?key=$trafficApiKey&t=-1&tileSize=256"
+                val tileSet = TileSet("2.1.0", incidentsUrl).apply {
+                    minZoom = 6f
+                    maxZoom = 20f
+                }
+                style.addSource(RasterSource(INCIDENTS_SOURCE_ID, tileSet, 256))
+                val incidentsLayer = RasterLayer(INCIDENTS_LAYER_ID, INCIDENTS_SOURCE_ID).withProperties(
+                    PropertyFactory.rasterOpacity(0.95f),
+                    PropertyFactory.rasterFadeDuration(150f),
+                )
+                if (style.getLayer(ALT_ROUTE_CASING_LAYER_ID) != null) {
+                    style.addLayerBelow(incidentsLayer, ALT_ROUTE_CASING_LAYER_ID)
+                } else {
+                    style.addLayer(incidentsLayer)
+                }
             }
         }
     }
@@ -521,6 +567,17 @@ class MapLibreMapController(
         appliedTrafficSignature = ""
         val styleBuilder = when (stylePref) {
             MapStylePref.DARK_AUTO -> Style.Builder().fromUri(OPENFREEMAP_DARK_STYLE_URL)
+            MapStylePref.DAY_VECTOR -> Style.Builder().fromUri(OPENFREEMAP_DAY_STYLE_URL)
+            MapStylePref.TOMTOM_DARK -> if (trafficApiKey.isNotBlank()) {
+                Style.Builder().fromJson(tomTomRasterStyleJson(night = true, apiKey = trafficApiKey))
+            } else {
+                Style.Builder().fromUri(OPENFREEMAP_DARK_STYLE_URL)
+            }
+            MapStylePref.TOMTOM_DAY -> if (trafficApiKey.isNotBlank()) {
+                Style.Builder().fromJson(tomTomRasterStyleJson(night = false, apiKey = trafficApiKey))
+            } else {
+                Style.Builder().fromUri(OPENFREEMAP_DAY_STYLE_URL)
+            }
             MapStylePref.DARK_RASTER -> Style.Builder().fromJson(DARK_RASTER_STYLE_JSON)
             MapStylePref.DAY_OSM -> Style.Builder().fromJson(DAY_OSM_STYLE_JSON)
         }
@@ -736,6 +793,8 @@ class MapLibreMapController(
         private const val MAX_RENDERED_CAMERAS = 25
         private const val TRAFFIC_SOURCE_ID = "tomtom-traffic-source"
         private const val TRAFFIC_LAYER_ID = "tomtom-traffic-layer"
+        private const val INCIDENTS_SOURCE_ID = "tomtom-incidents-source"
+        private const val INCIDENTS_LAYER_ID = "tomtom-incidents-layer"
         private const val ALT_ROUTE_SOURCE_ID = "alt-route-source"
         private const val ALT_ROUTE_CASING_LAYER_ID = "alt-route-casing-layer"
         private const val ALT_ROUTE_LINE_LAYER_ID = "alt-route-line-layer"
@@ -750,11 +809,15 @@ class MapLibreMapController(
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
-        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.5 (Android; MapLibre)"
-        private const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.6 (Android; MapLibre)"
+        const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
+        const val OPENFREEMAP_DAY_STYLE_URL = "https://tiles.openfreemap.org/styles/bright"
 
         @Volatile
         private var httpClientConfigured = false
+
+        @Volatile
+        private var offlineCacheConfigured = false
 
         private fun ensureHttpClientConfigured() {
             if (httpClientConfigured) return
@@ -773,6 +836,55 @@ class MapLibreMapController(
                 HttpRequestUtil.setOkHttpClient(client)
                 httpClientConfigured = true
             }
+        }
+
+        private fun ensureOfflineCacheConfigured(appContext: Context) {
+            if (offlineCacheConfigured) return
+            synchronized(this) {
+                if (offlineCacheConfigured) return
+                runCatching {
+                    OfflineManager.getInstance(appContext).apply {
+                        setOfflineMapboxTileCountLimit(50_000L)
+                        setMaximumAmbientCacheSize(256L * 1024L * 1024L, null)
+                        runPackDatabaseAutomatically(true)
+                    }
+                }
+                offlineCacheConfigured = true
+            }
+        }
+
+        private fun tomTomRasterStyleJson(night: Boolean, apiKey: String): String {
+            val styleName = if (night) "night" else "main"
+            val bg = if (night) "#0C1018" else "#E6ECEF"
+            return """
+                {
+                  "version": 8,
+                  "name": "TomTom $styleName",
+                  "sources": {
+                    "tomtom-base": {
+                      "type": "raster",
+                      "tiles": [
+                        "https://api.tomtom.com/map/1/tile/basic/$styleName/{z}/{x}/{y}.png?key=$apiKey&tileSize=256&language=ru-RU"
+                      ],
+                      "tileSize": 256,
+                      "maxzoom": 20
+                    }
+                  },
+                  "layers": [
+                    {
+                      "id": "bg",
+                      "type": "background",
+                      "paint": { "background-color": "$bg" }
+                    },
+                    {
+                      "id": "tomtom-base-layer",
+                      "type": "raster",
+                      "source": "tomtom-base",
+                      "paint": { "raster-fade-duration": 150 }
+                    }
+                  ]
+                }
+            """.trimIndent()
         }
 
         private const val DARK_RASTER_STYLE_JSON = """
