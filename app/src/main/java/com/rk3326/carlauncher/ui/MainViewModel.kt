@@ -24,8 +24,10 @@ import com.rk3326.carlauncher.core.navigation.NavigationRoute
 import com.rk3326.carlauncher.core.navigation.NavigationTracker
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
+import com.rk3326.carlauncher.core.navigation.RoutePreviewState
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.DirectionType
+import com.rk3326.carlauncher.core.speedcam.GeoMath
 import com.rk3326.carlauncher.core.speedcam.Speedcam
 import com.rk3326.carlauncher.core.speedcam.SpeedcamDatasetInfo
 import com.rk3326.carlauncher.core.speedcam.SpeedcamSoundEvent
@@ -121,6 +123,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pickedPoint = MutableStateFlow<PickedMapPoint?>(null)
     val pickedPoint: StateFlow<PickedMapPoint?> = _pickedPoint.asStateFlow()
 
+    private val _routePreview = MutableStateFlow<RoutePreviewState?>(null)
+    val routePreview: StateFlow<RoutePreviewState?> = _routePreview.asStateFlow()
+
+    private val _isPreviewLoading = MutableStateFlow(false)
+    val isPreviewLoading: StateFlow<Boolean> = _isPreviewLoading.asStateFlow()
+
     private val _activeNavigation = MutableStateFlow<ActiveNavigationState?>(null)
     val activeNavigation: StateFlow<ActiveNavigationState?> = _activeNavigation.asStateFlow()
 
@@ -139,8 +147,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _navCameraPulse = MutableStateFlow(0)
     val navCameraPulse: StateFlow<Int> = _navCameraPulse.asStateFlow()
 
+    private val _overviewPulse = MutableStateFlow(0)
+    val overviewPulse: StateFlow<Int> = _overviewPulse.asStateFlow()
+
     private var activeRoute: NavigationRoute? = null
     private var lastRerouteAttemptMs: Long = 0L
+    private var lastSavedLocationLat: Double? = null
+    private var lastSavedLocationLon: Double? = null
 
     private val _playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
     val playlists: StateFlow<List<PlaylistSummary>> = _playlists.asStateFlow()
@@ -187,6 +200,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val initial = container.preferences.settingsFlow.first()
             _settings.value = initial
             _recentDestinations.value = parseRecentDestinations(initial.recentDestinationsSerialized)
+            if (initial.lastKnownLat != null && initial.lastKnownLon != null) {
+                lastSavedLocationLat = initial.lastKnownLat
+                lastSavedLocationLon = initial.lastKnownLon
+                gpsTracker.seedInitialLocation(initial.lastKnownLat, initial.lastKnownLon)
+            }
             container.brightnessController.setState(
                 level = initial.brightnessLevel,
                 mcuDimEnabled = initial.mcuSoftwareDimEnabled,
@@ -236,6 +254,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .collectLatest { (loc, index) ->
                     val currentSettings = _settings.value
 
+                    // Persist real GPS coordinates when moved > 500 m
+                    if (!loc.isDemo && hasGpsFix.value) {
+                        val prevLat = lastSavedLocationLat
+                        val prevLon = lastSavedLocationLon
+                        val movedFar = prevLat == null || prevLon == null ||
+                            GeoMath.distanceMeters(prevLat, prevLon, loc.latitude, loc.longitude) > 500.0
+                        if (movedFar) {
+                            lastSavedLocationLat = loc.latitude
+                            lastSavedLocationLon = loc.longitude
+                            launch(Dispatchers.IO) {
+                                container.preferences.setLastKnownLocation(loc.latitude, loc.longitude)
+                            }
+                        }
+                    }
+
                     // Update active navigation guidance + Russian TTS voice prompts
                     val route = activeRoute
                     if (route != null) {
@@ -254,13 +287,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             _activeNavigation.value = eval.state
                             container.voiceNavigator.announceStepIfNeeded(
-                                eval.state.nextStep,
-                                eval.state.distanceToNextStepMeters,
+                                step = eval.state.nextStep,
+                                distanceMeters = eval.state.distanceToNextStepMeters,
+                                followingStep = eval.state.followingStep,
+                                followingGapMeters = eval.state.distanceBetweenNextAndFollowingMeters,
                             )
                             val now = System.currentTimeMillis()
                             if (eval.isOffRoute && !_isRouting.value && now - lastRerouteAttemptMs > 10_000L) {
                                 lastRerouteAttemptMs = now
-                                buildRouteTo(route.destLat, route.destLon, route.destinationName, isReroute = true)
+                                buildRouteTo(
+                                    lat = route.destLat,
+                                    lon = route.destLon,
+                                    label = route.destinationName,
+                                    isReroute = true,
+                                    headingDeg = if (loc.speedKmh >= 5) loc.bearingDeg else null,
+                                )
                             }
                         }
                     }
@@ -289,41 +330,100 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Navigation actions
     fun onMapTapped(lat: Double, lon: Double) {
+        if (activeRoute != null) return
         val fallback = String.format(Locale.US, "%.4f, %.4f", lat, lon)
         _pickedPoint.value = PickedMapPoint(lat = lat, lon = lon, label = "Определение адреса…")
+        previewRoutesTo(lat = lat, lon = lon, label = "Определение адреса…", subtitle = fallback)
+
         reverseGeocodeJob?.cancel()
         reverseGeocodeJob = viewModelScope.launch {
             val resolved = container.routingClient.reverseGeocode(lat, lon)
+            val finalLabel = resolved ?: fallback
             val current = _pickedPoint.value
             if (current != null && current.lat == lat && current.lon == lon) {
-                _pickedPoint.value = current.copy(label = resolved ?: fallback)
+                _pickedPoint.value = current.copy(label = finalLabel)
+            }
+            val preview = _routePreview.value
+            if (preview != null && preview.destLat == lat && preview.destLon == lon) {
+                _routePreview.value = preview.copy(
+                    destinationName = finalLabel,
+                    destinationSubtitle = if (resolved != null) fallback else "",
+                    routes = preview.routes.map { it.copy(destinationName = finalLabel) },
+                )
             }
         }
     }
 
-    fun dismissPickedPoint() {
+    fun selectSearchResult(place: PlaceSearchResult) {
         reverseGeocodeJob?.cancel()
-        _pickedPoint.value = null
+        _pickedPoint.value = PickedMapPoint(lat = place.lat, lon = place.lon, label = place.name)
+        previewRoutesTo(lat = place.lat, lon = place.lon, label = place.name, subtitle = place.subtitle)
     }
 
-    fun startNavigationTo(lat: Double, lon: Double, label: String, subtitle: String = "") {
+    fun selectPreviewRoute(index: Int) {
+        val current = _routePreview.value ?: return
+        if (index in current.routes.indices) {
+            _routePreview.value = current.copy(selectedIndex = index)
+        }
+    }
+
+    fun confirmStartNavigation() {
+        val preview = _routePreview.value ?: return
+        val route = preview.selectedRoute ?: return
+        val loc = carLocation.value
+
         reverseGeocodeJob?.cancel()
+        activeRoute = route
+        _routePreview.value = null
         _pickedPoint.value = null
+        _isPreviewLoading.value = false
         lastRerouteAttemptMs = System.currentTimeMillis()
-        if (label.isNotBlank() && !label.startsWith("Определение")) {
+
+        val saveLabel = preview.destinationName
+        if (saveLabel.isNotBlank() && !saveLabel.startsWith("Определение")) {
             viewModelScope.launch {
-                container.preferences.saveRecentDestination(label, subtitle, lat, lon)
+                container.preferences.saveRecentDestination(
+                    name = saveLabel,
+                    subtitle = preview.destinationSubtitle,
+                    lat = preview.destLat,
+                    lon = preview.destLon,
+                )
             }
         }
-        buildRouteTo(lat, lon, label, isReroute = false)
+
+        val eval = NavigationTracker.evaluate(route, loc.latitude, loc.longitude, isRerouting = false)
+        _activeNavigation.value = eval.state
+        if (_settings.value.demoGpsEnabled) {
+            gpsTracker.setDemoNavigationGeometry(route.geometry)
+        }
+        _navCameraPulse.value += 1
+        container.voiceNavigator.announceRouteStart(
+            route.totalDistanceMeters,
+            route.totalDurationSeconds,
+        )
+    }
+
+    fun dismissRoutePreview() {
+        routeJob?.cancel()
+        reverseGeocodeJob?.cancel()
+        _routePreview.value = null
+        _pickedPoint.value = null
+        _isPreviewLoading.value = false
+    }
+
+    fun requestRouteOverview() {
+        _overviewPulse.value += 1
     }
 
     fun cancelNavigation() {
         routeJob?.cancel()
+        reverseGeocodeJob?.cancel()
         activeRoute = null
         _activeNavigation.value = null
+        _routePreview.value = null
         _pickedPoint.value = null
         _isRouting.value = false
+        _isPreviewLoading.value = false
         container.voiceNavigator.resetRouteAnnouncements()
         gpsTracker.setDemoNavigationGeometry(null)
     }
@@ -350,26 +450,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun buildRouteTo(lat: Double, lon: Double, label: String, isReroute: Boolean) {
+    private fun previewRoutesTo(lat: Double, lon: Double, label: String, subtitle: String) {
         val loc = carLocation.value
         routeJob?.cancel()
+        _isPreviewLoading.value = true
+        _routePreview.value = RoutePreviewState(
+            destinationName = label,
+            destinationSubtitle = subtitle,
+            destLat = lat,
+            destLon = lon,
+            routes = emptyList(),
+            selectedIndex = 0,
+        )
         routeJob = viewModelScope.launch {
-            _isRouting.value = true
-            container.routingClient.fetchDrivingRoute(
+            val heading = if (loc.speedKmh >= 5) loc.bearingDeg else null
+            container.routingClient.fetchDrivingRoutes(
                 fromLat = loc.latitude,
                 fromLon = loc.longitude,
                 toLat = lat,
                 toLon = lon,
                 destinationName = label,
+                headingDeg = heading,
             ).fold(
-                onSuccess = { route ->
+                onSuccess = { routes ->
+                    val current = _routePreview.value
+                    if (current != null && current.destLat == lat && current.destLon == lon) {
+                        _routePreview.value = current.copy(
+                            routes = routes.map { it.copy(destinationName = current.destinationName) },
+                            selectedIndex = 0,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val current = _routePreview.value
+                    if (current != null && current.destLat == lat && current.destLon == lon) {
+                        _routePreview.value = null
+                        _pickedPoint.value = null
+                    }
+                    showToast("Не удалось построить маршрут: ${err.message}")
+                },
+            )
+            _isPreviewLoading.value = false
+        }
+    }
+
+    private fun buildRouteTo(
+        lat: Double,
+        lon: Double,
+        label: String,
+        isReroute: Boolean,
+        headingDeg: Float? = null,
+    ) {
+        val loc = carLocation.value
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            _isRouting.value = true
+            container.routingClient.fetchDrivingRoutes(
+                fromLat = loc.latitude,
+                fromLon = loc.longitude,
+                toLat = lat,
+                toLon = lon,
+                destinationName = label,
+                headingDeg = headingDeg,
+            ).fold(
+                onSuccess = { routes ->
+                    val route = routes.first()
                     activeRoute = route
                     val eval = NavigationTracker.evaluate(route, loc.latitude, loc.longitude, isRerouting = false)
                     _activeNavigation.value = eval.state
                     if (_settings.value.demoGpsEnabled) {
                         gpsTracker.setDemoNavigationGeometry(route.geometry)
                     }
-                    if (!isReroute) {
+                    if (isReroute) {
+                        container.voiceNavigator.announceRerouted()
+                    } else {
                         _navCameraPulse.value += 1
                         container.voiceNavigator.announceRouteStart(
                             route.totalDistanceMeters,

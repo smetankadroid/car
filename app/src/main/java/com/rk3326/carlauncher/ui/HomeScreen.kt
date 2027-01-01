@@ -67,16 +67,17 @@ fun HomeScreen(
     val authState by viewModel.authState.collectAsStateWithLifecycle()
 
     val carLocation by viewModel.carLocation.collectAsStateWithLifecycle()
-    val hasGpsFix by viewModel.hasGpsFix.collectAsStateWithLifecycle()
     val nearbyCameras by viewModel.nearbyCameras.collectAsStateWithLifecycle()
     val activeAlert by viewModel.activeAlert.collectAsStateWithLifecycle()
     val speedcamInfo by viewModel.speedcamInfo.collectAsStateWithLifecycle()
 
     val pickedPoint by viewModel.pickedPoint.collectAsStateWithLifecycle()
+    val routePreview by viewModel.routePreview.collectAsStateWithLifecycle()
+    val isPreviewLoading by viewModel.isPreviewLoading.collectAsStateWithLifecycle()
     val activeNavigation by viewModel.activeNavigation.collectAsStateWithLifecycle()
-    val isRouting by viewModel.isRouting.collectAsStateWithLifecycle()
     val isVoiceMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
     val navCameraPulse by viewModel.navCameraPulse.collectAsStateWithLifecycle()
+    val overviewPulse by viewModel.overviewPulse.collectAsStateWithLifecycle()
     val placeResults by viewModel.placeResults.collectAsStateWithLifecycle()
     val recentDestinations by viewModel.recentDestinations.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
@@ -150,22 +151,25 @@ fun HomeScreen(
 
             MapCard(
                 carLocation = carLocation,
-                hasGpsFix = hasGpsFix,
                 hasLocationPermission = hasLocationPermission,
                 nearbyCameras = nearbyCameras,
                 activeAlert = activeAlert,
                 pickedPoint = pickedPoint,
+                routePreview = routePreview,
+                isPreviewLoading = isPreviewLoading,
                 activeNavigation = activeNavigation,
-                isRouting = isRouting,
                 isVoiceMuted = isVoiceMuted,
                 navCameraPulse = navCameraPulse,
+                overviewPulse = overviewPulse,
                 mapStyle = settings.mapStyle,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
-                onStartNavigation = { lat, lon, label -> viewModel.startNavigationTo(lat, lon, label) },
-                onDismissPickedPoint = { viewModel.dismissPickedPoint() },
+                onSelectPreviewRoute = { idx -> viewModel.selectPreviewRoute(idx) },
+                onConfirmStartNavigation = { viewModel.confirmStartNavigation() },
+                onDismissRoutePreview = { viewModel.dismissRoutePreview() },
                 onCancelNavigation = { viewModel.cancelNavigation() },
                 onToggleVoiceMute = { viewModel.toggleVoiceMute() },
+                onRequestOverview = { viewModel.requestRouteOverview() },
                 onOpenSearch = { showPlaceSearch = true },
                 modifier = Modifier
                     .weight(mapWeight)
@@ -212,12 +216,14 @@ fun HomeScreen(
             PlaceSearchSheet(
                 results = placeResults,
                 recentDestinations = recentDestinations,
+                carLat = carLocation.latitude,
+                carLon = carLocation.longitude,
                 isSearching = isSearchingPlaces,
                 showBackButton = settings.fullscreenImmersive,
                 onSearch = { query, bounded -> viewModel.searchPlaces(query, bounded) },
                 onSelectPlace = { place ->
                     showPlaceSearch = false
-                    viewModel.startNavigationTo(place.lat, place.lon, place.name, place.subtitle)
+                    viewModel.selectSearchResult(place)
                 },
                 onDismiss = { showPlaceSearch = false },
             )

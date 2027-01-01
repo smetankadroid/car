@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -34,6 +35,8 @@ data class LauncherSettings(
     val demoGpsEnabled: Boolean = false,
     val karaokeEnabled: Boolean = true,
     val recentDestinationsSerialized: String = "",
+    val lastKnownLat: Double? = null,
+    val lastKnownLon: Double? = null,
 )
 
 class LauncherPreferences(private val context: Context) {
@@ -50,6 +53,8 @@ class LauncherPreferences(private val context: Context) {
         val DEMO_GPS = booleanPreferencesKey("demo_gps_enabled")
         val KARAOKE_ENABLED = booleanPreferencesKey("karaoke_enabled")
         val RECENT_DESTINATIONS = stringPreferencesKey("recent_destinations")
+        val LAST_KNOWN_LAT = doublePreferencesKey("last_known_lat")
+        val LAST_KNOWN_LON = doublePreferencesKey("last_known_lon")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
@@ -70,6 +75,8 @@ class LauncherPreferences(private val context: Context) {
             demoGpsEnabled = prefs[Keys.DEMO_GPS] ?: false,
             karaokeEnabled = prefs[Keys.KARAOKE_ENABLED] ?: true,
             recentDestinationsSerialized = prefs[Keys.RECENT_DESTINATIONS].orEmpty(),
+            lastKnownLat = prefs[Keys.LAST_KNOWN_LAT],
+            lastKnownLon = prefs[Keys.LAST_KNOWN_LON],
         )
     }
 
@@ -114,6 +121,13 @@ class LauncherPreferences(private val context: Context) {
 
     suspend fun setKaraokeEnabled(enabled: Boolean) {
         context.carLauncherDataStore.edit { it[Keys.KARAOKE_ENABLED] = enabled }
+    }
+
+    suspend fun setLastKnownLocation(lat: Double, lon: Double) {
+        context.carLauncherDataStore.edit {
+            it[Keys.LAST_KNOWN_LAT] = lat
+            it[Keys.LAST_KNOWN_LON] = lon
+        }
     }
 
     suspend fun saveRecentDestination(name: String, subtitle: String, lat: Double, lon: Double) {

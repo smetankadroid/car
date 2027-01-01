@@ -26,6 +26,9 @@ data class RouteStep(
     val distanceMeters: Double,
     val targetLat: Double,
     val targetLon: Double,
+    val shapeIndex: Int = -1,
+    val verbalInstructionRu: String = "",
+    val roundaboutExit: Int? = null,
 )
 
 data class NavigationRoute(
@@ -37,6 +40,18 @@ data class NavigationRoute(
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
 )
+
+data class RoutePreviewState(
+    val destinationName: String,
+    val destinationSubtitle: String,
+    val destLat: Double,
+    val destLon: Double,
+    val routes: List<NavigationRoute>,
+    val selectedIndex: Int = 0,
+) {
+    val selectedRoute: NavigationRoute?
+        get() = routes.getOrNull(selectedIndex) ?: routes.firstOrNull()
+}
 
 data class PickedMapPoint(
     val lat: Double,
@@ -52,6 +67,12 @@ data class ActiveNavigationState(
     val distanceToNextStepMeters: Int,
     val isRerouting: Boolean = false,
     val hasArrived: Boolean = false,
+    val followingStep: RouteStep? = null,
+    val distanceBetweenNextAndFollowingMeters: Int = 0,
+    val snappedLat: Double = 0.0,
+    val snappedLon: Double = 0.0,
+    val snappedBearingDeg: Float? = null,
+    val remainingGeometry: List<RoutePoint> = emptyList(),
 )
 
 data class PlaceSearchResult(
@@ -59,4 +80,5 @@ data class PlaceSearchResult(
     val subtitle: String,
     val lat: Double,
     val lon: Double,
+    val distanceMeters: Int? = null,
 )

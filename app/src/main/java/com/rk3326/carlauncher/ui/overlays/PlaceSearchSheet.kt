@@ -43,22 +43,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
+import com.rk3326.carlauncher.core.speedcam.GeoMath
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
 
-private val QUICK_POIS = listOf("АЗС", "Мойка", "Парковка", "Кафе", "Магазин")
+private val QUICK_POIS = listOf("АЗС", "Кафе", "Мойка", "Парковка", "Магазин", "Аптека", "Автосервис")
 
 @Composable
 fun PlaceSearchSheet(
     results: List<PlaceSearchResult>,
     recentDestinations: List<PlaceSearchResult>,
+    carLat: Double,
+    carLon: Double,
     isSearching: Boolean,
     showBackButton: Boolean,
     onSearch: (query: String, boundedOnly: Boolean) -> Unit,
@@ -68,7 +74,7 @@ fun PlaceSearchSheet(
     val trackColors = LocalTrackColors.current
     var query by remember { mutableStateOf("") }
 
-    // Instant debounced Russian address search
+    // Instant debounced Russian address/POI search (RoutingClient keeps POI queries strictly local)
     LaunchedEffect(query) {
         val trimmed = query.trim()
         if (trimmed.length >= 3) {
@@ -180,7 +186,6 @@ fun PlaceSearchSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Quick local POI chips (bounded around current GPS position)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -229,6 +234,8 @@ fun PlaceSearchSheet(
                     )
                     PlaceList(
                         items = recentDestinations,
+                        carLat = carLat,
+                        carLon = carLon,
                         isRecent = true,
                         onSelectPlace = onSelectPlace,
                     )
@@ -245,6 +252,8 @@ fun PlaceSearchSheet(
                 else -> {
                     PlaceList(
                         items = results,
+                        carLat = carLat,
+                        carLon = carLon,
                         isRecent = false,
                         onSelectPlace = onSelectPlace,
                     )
@@ -257,6 +266,8 @@ fun PlaceSearchSheet(
 @Composable
 private fun PlaceList(
     items: List<PlaceSearchResult>,
+    carLat: Double,
+    carLon: Double,
     isRecent: Boolean,
     onSelectPlace: (PlaceSearchResult) -> Unit,
 ) {
@@ -266,6 +277,9 @@ private fun PlaceList(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items(items) { place ->
+            val distanceMeters = place.distanceMeters
+                ?: GeoMath.distanceMeters(carLat, carLon, place.lat, place.lon).roundToInt()
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -309,14 +323,29 @@ private fun PlaceList(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = formatPlaceDistance(distanceMeters),
+                    color = trackColors.accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.Rounded.Navigation,
-                    contentDescription = "Поехать",
+                    contentDescription = "Маршрут",
                     tint = trackColors.accent,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
     }
+}
+
+private fun formatPlaceDistance(meters: Int): String = when {
+    meters < 1000 -> "$meters м"
+    meters < 10_000 -> String.format(Locale.US, "%.1f км", meters / 1000.0).replace('.', ',')
+    else -> "${(meters / 1000.0).roundToInt()} км"
 }

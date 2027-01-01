@@ -18,9 +18,9 @@ class NavigationTrackerTest {
             RoutePoint(55.7650, 37.6100), // ~1112 m north
         ),
         steps = listOf(
-            RouteStep("Начало маршрута", "Охотный ряд", ManeuverType.DEPART, 556.0, 55.7550, 37.6100),
-            RouteStep("Направо", "Тверская улица", ManeuverType.TURN_RIGHT, 556.0, 55.7600, 37.6100),
-            RouteStep("Прибытие", "Тверская, 12", ManeuverType.ARRIVE, 0.0, 55.7650, 37.6100),
+            RouteStep("Начало маршрута", "Охотный ряд", ManeuverType.DEPART, 556.0, 55.7550, 37.6100, shapeIndex = 0),
+            RouteStep("Направо", "Тверская улица", ManeuverType.TURN_RIGHT, 556.0, 55.7600, 37.6100, shapeIndex = 1),
+            RouteStep("Прибытие", "Тверская, 12", ManeuverType.ARRIVE, 0.0, 55.7650, 37.6100, shapeIndex = 2),
         ),
         totalDistanceMeters = 1112.0,
         totalDurationSeconds = 120.0,
@@ -35,6 +35,47 @@ class NavigationTrackerTest {
         assertTrue(eval.state.remainingDurationSeconds in 95..120)
         assertNotNull(eval.state.nextStep)
         assertEquals(ManeuverType.TURN_RIGHT, eval.state.nextStep!!.maneuver)
+        assertTrue(eval.state.distanceToNextStepMeters in 410..480)
+        assertNotNull(eval.state.followingStep)
+        assertEquals(ManeuverType.ARRIVE, eval.state.followingStep!!.maneuver)
+        assertTrue(eval.state.distanceBetweenNextAndFollowingMeters in 520..590)
+    }
+
+    @Test
+    fun snapsCarToRouteAndSlicesRemainingGeometry() {
+        // ~12 m east of route (inside 35 m snap corridor)
+        val eval = NavigationTracker.evaluate(sampleRoute, carLat = 55.7570, carLon = 37.6102)
+        assertFalse(eval.isOffRoute)
+        assertEquals(37.6100, eval.state.snappedLon, 1e-4)
+        assertNotNull(eval.state.snappedBearingDeg)
+        assertEquals(0f, eval.state.snappedBearingDeg!!, 2f)
+        assertEquals(3, eval.state.remainingGeometry.size)
+        assertEquals(55.7570, eval.state.remainingGeometry.first().lat, 1e-4)
+        assertEquals(37.6100, eval.state.remainingGeometry.first().lon, 1e-4)
+    }
+
+    @Test
+    fun exposesFollowingTurnBeforeArrival() {
+        val multiTurnRoute = sampleRoute.copy(
+            geometry = listOf(
+                RoutePoint(55.7550, 37.6100),
+                RoutePoint(55.7580, 37.6100), // turn 1 (~334 m)
+                RoutePoint(55.7580, 37.6120), // turn 2 (~125 m east)
+                RoutePoint(55.7620, 37.6120), // arrive (~445 m north)
+            ),
+            steps = listOf(
+                RouteStep("Начало маршрута", "", ManeuverType.DEPART, 334.0, 55.7550, 37.6100, shapeIndex = 0),
+                RouteStep("Направо", "ул. А", ManeuverType.TURN_RIGHT, 125.0, 55.7580, 37.6100, shapeIndex = 1),
+                RouteStep("Налево", "ул. Б", ManeuverType.TURN_LEFT, 445.0, 55.7580, 37.6120, shapeIndex = 2),
+                RouteStep("Прибытие", "Финиш", ManeuverType.ARRIVE, 0.0, 55.7620, 37.6120, shapeIndex = 3),
+            ),
+            totalDistanceMeters = 904.0,
+            totalDurationSeconds = 90.0,
+        )
+        val eval = NavigationTracker.evaluate(multiTurnRoute, carLat = 55.7560, carLon = 37.6100)
+        assertEquals(ManeuverType.TURN_RIGHT, eval.state.nextStep?.maneuver)
+        assertEquals(ManeuverType.TURN_LEFT, eval.state.followingStep?.maneuver)
+        assertTrue(eval.state.distanceBetweenNextAndFollowingMeters in 100..150)
     }
 
     @Test
@@ -43,6 +84,8 @@ class NavigationTrackerTest {
         val eval = NavigationTracker.evaluate(sampleRoute, carLat = 55.7580, carLon = 37.6150)
         assertTrue(eval.isOffRoute)
         assertFalse(eval.state.hasArrived)
+        assertEquals(37.6150, eval.state.snappedLon, 1e-6)
+        assertEquals(null, eval.state.snappedBearingDeg)
     }
 
     @Test

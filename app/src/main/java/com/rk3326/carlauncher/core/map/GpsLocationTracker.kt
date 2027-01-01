@@ -114,6 +114,18 @@ class GpsLocationTracker(
         }
     }
 
+    fun seedInitialLocation(lat: Double, lon: Double) {
+        if (!_hasGpsFix.value && demoJob?.isActive != true) {
+            _location.value = _location.value.copy(
+                latitude = lat,
+                longitude = lon,
+                speedKmh = 0,
+                isDemo = false,
+                timestampMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
     /**
      * When Demo GPS is active, supplying a route polyline drives the puck along the route.
      */
