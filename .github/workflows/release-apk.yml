@@ -1,0 +1,37 @@
+name: Publish APK to Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          APK_FILE=$(ls releases/*.apk | head -n 1)
+          echo "Using APK: $APK_FILE for tag $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "$TAG — АвтоЛаунчер RK3326 (armeabi-v7a)" \
+              --notes "Релизный APK (17 МБ, R8 + shrinkResources, строго 32-бит armeabi-v7a, подписан debug-ключом)."
+          fi
