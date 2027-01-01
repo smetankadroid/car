@@ -1,0 +1,266 @@
+package com.rk3326.carlauncher.ui
+
+import android.app.Activity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rk3326.carlauncher.core.system.PermissionHelper
+import com.rk3326.carlauncher.core.yandex.AuthState
+import com.rk3326.carlauncher.ui.components.KaraokeMusicCard
+import com.rk3326.carlauncher.ui.components.LeftRail
+import com.rk3326.carlauncher.ui.components.MapCard
+import com.rk3326.carlauncher.ui.overlays.AppsSheet
+import com.rk3326.carlauncher.ui.overlays.BrightnessPopup
+import com.rk3326.carlauncher.ui.overlays.LibrarySheet
+import com.rk3326.carlauncher.ui.overlays.SettingsDialog
+import com.rk3326.carlauncher.ui.theme.CarColors
+
+@Composable
+fun HomeScreen(
+    viewModel: MainViewModel,
+    onRequestLocationPermission: () -> Unit,
+    onPickSpeedcamFile: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val volumeState by viewModel.volumeState.collectAsStateWithLifecycle()
+    val brightnessLevel by viewModel.brightnessLevel.collectAsStateWithLifecycle()
+    val dimOverlayAlpha by viewModel.dimOverlayAlpha.collectAsStateWithLifecycle()
+    val mcuDimEnabled by viewModel.mcuDimEnabled.collectAsStateWithLifecycle()
+
+    val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
+    val lyricsDoc by viewModel.lyricsDoc.collectAsStateWithLifecycle()
+    val isLyricsLoading by viewModel.isLyricsLoading.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+
+    val carLocation by viewModel.carLocation.collectAsStateWithLifecycle()
+    val hasGpsFix by viewModel.hasGpsFix.collectAsStateWithLifecycle()
+    val nearbyCameras by viewModel.nearbyCameras.collectAsStateWithLifecycle()
+    val activeAlert by viewModel.activeAlert.collectAsStateWithLifecycle()
+    val speedcamInfo by viewModel.speedcamInfo.collectAsStateWithLifecycle()
+
+    val apps by viewModel.apps.collectAsStateWithLifecycle()
+    val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
+
+    val isLiked = remember(currentTrack?.id, likedIds) {
+        currentTrack?.id?.let { it in likedIds } ?: false
+    }
+    val hasLocationPermission = PermissionHelper.hasLocationPermission(context)
+
+    var showBrightness by remember { mutableStateOf(false) }
+    var showApps by remember { mutableStateOf(false) }
+    var showLibrary by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CarColors.RootBackground),
+    ) {
+        val outerPad = if (maxHeight < 500.dp) 8.dp else 12.dp
+        val gap = if (maxWidth < 1000.dp) 8.dp else 12.dp
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(outerPad),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            // 1. Narrow left rail (~11% width)
+            LeftRail(
+                clockFlow = viewModel.clockState,
+                volumeState = volumeState,
+                brightnessLevel = brightnessLevel,
+                isPlaying = playbackState.isPlaying,
+                isLiked = isLiked,
+                onPrevious = { viewModel.previousTrack() },
+                onPlayPause = { viewModel.togglePlayPause() },
+                onNext = { viewModel.nextTrack(fromUser = true) },
+                onToggleLike = { viewModel.toggleLikeCurrent() },
+                onVolumeDown = { viewModel.volumeDown() },
+                onVolumeUp = { viewModel.volumeUp() },
+                onOpenBrightness = { showBrightness = true },
+                onOpenApps = { showApps = true },
+                modifier = Modifier.weight(0.11f),
+            )
+
+            // 2. Map & Speedcams (~60% of remaining 89% = 0.534)
+            MapCard(
+                carLocation = carLocation,
+                hasGpsFix = hasGpsFix,
+                hasLocationPermission = hasLocationPermission,
+                nearbyCameras = nearbyCameras,
+                activeAlert = activeAlert,
+                mapStyle = settings.mapStyle,
+                onRequestLocationPermission = onRequestLocationPermission,
+                onToggleDemoGps = {
+                    val next = !settings.demoGpsEnabled
+                    viewModel.setDemoGpsEnabled(next)
+                    viewModel.showToast(if (next) "Демо GPS включён" else "Демо GPS выключен")
+                },
+                modifier = Modifier
+                    .weight(0.534f)
+                    .fillMaxHeight(),
+            )
+
+            // 3. Yandex Music + Karaoke (~40% of remaining 89% = 0.356)
+            KaraokeMusicCard(
+                track = currentTrack,
+                playbackState = playbackState,
+                lyricsDoc = lyricsDoc,
+                isLyricsLoading = isLyricsLoading,
+                karaokeEnabled = settings.karaokeEnabled,
+                isDemoMode = authState is AuthState.DemoMode,
+                onOpenLibrary = {
+                    viewModel.refreshLikedTracks()
+                    viewModel.refreshPlaylists()
+                    showLibrary = true
+                },
+                onToggleKaraoke = { viewModel.toggleKaraokeEnabled() },
+                onSeek = { pos -> viewModel.seekTo(pos) },
+                modifier = Modifier
+                    .weight(0.356f)
+                    .fillMaxHeight(),
+            )
+        }
+
+        // Overlays
+        if (showBrightness) {
+            BrightnessPopup(
+                brightnessLevel = brightnessLevel,
+                mcuDimEnabled = mcuDimEnabled,
+                hasWriteSettings = PermissionHelper.hasWriteSettingsPermission(context),
+                onChangeBrightness = { level ->
+                    viewModel.setBrightness(level, activity?.window)
+                },
+                onToggleMcuDim = { enabled ->
+                    viewModel.setMcuDimEnabled(enabled, activity?.window)
+                },
+                onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
+                onDismiss = { showBrightness = false },
+            )
+        }
+
+        if (showApps) {
+            AppsSheet(
+                apps = apps,
+                showBackButton = settings.fullscreenImmersive,
+                loadIcon = { app -> viewModel.appRepository.loadIcon(app) },
+                onLaunchApp = { app ->
+                    val ok = viewModel.appRepository.launchApp(app)
+                    if (ok) showApps = false else viewModel.showToast("Не удалось открыть ${app.label}")
+                },
+                onOpenSettings = {
+                    showApps = false
+                    showSettings = true
+                },
+                onDismiss = { showApps = false },
+            )
+        }
+
+        if (showLibrary) {
+            LibrarySheet(
+                viewModel = viewModel,
+                showBackButton = settings.fullscreenImmersive,
+                onOpenSettings = {
+                    showLibrary = false
+                    showSettings = true
+                },
+                onDismiss = { showLibrary = false },
+            )
+        }
+
+        if (showSettings) {
+            SettingsDialog(
+                settings = settings,
+                authState = authState,
+                speedcamInfo = speedcamInfo,
+                showBackButton = settings.fullscreenImmersive,
+                hasLocationPermission = PermissionHelper.hasLocationPermission(context),
+                hasWriteSettings = PermissionHelper.hasWriteSettingsPermission(context),
+                isDefaultHome = PermissionHelper.isDefaultHomeLauncher(context),
+                onSaveToken = { token -> viewModel.setYandexToken(token) },
+                onLogoutYandex = { viewModel.setYandexToken("") },
+                onPickSpeedcamFile = onPickSpeedcamFile,
+                onResetSpeedcamDemo = { viewModel.resetSpeedcamToDemo() },
+                onTestSpeedcamAlert = {
+                    viewModel.triggerTestSpeedcamAlert()
+                    showSettings = false
+                },
+                onChangeThreshold = { viewModel.setOverspeedThreshold(it) },
+                onToggleSpeedcamSound = { viewModel.setSpeedcamSoundEnabled(it) },
+                onToggleDemoGps = { viewModel.setDemoGpsEnabled(it) },
+                onToggleFullscreen = { viewModel.setFullscreen(it) },
+                onToggleMcuDim = { viewModel.setMcuDimEnabled(it, activity?.window) },
+                onChangeMapStyle = { viewModel.setMapStyle(it) },
+                onRequestLocationPermission = onRequestLocationPermission,
+                onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
+                onOpenHomeSettings = { PermissionHelper.openHomeLauncherSettings(context) },
+                onDismiss = { showSettings = false },
+            )
+        }
+
+        // Transient status toast
+        AnimatedVisibility(
+            visible = !statusToast.isNullOrBlank(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 20.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xF01C2636))
+                    .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = statusToast.orEmpty(),
+                    color = CarColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        // Guaranteed MCU fallback software dim overlay (never intercepts touch events)
+        if (dimOverlayAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dimOverlayAlpha)),
+            )
+        }
+    }
+}

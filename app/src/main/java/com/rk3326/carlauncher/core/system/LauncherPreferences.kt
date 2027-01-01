@@ -1,0 +1,114 @@
+package com.rk3326.carlauncher.core.system
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.carLauncherDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "car_launcher_prefs",
+)
+
+enum class MapStylePref(val labelRu: String) {
+    DARK_AUTO("Тёмная"),
+    DAY_OSM("Дневная OSM"),
+}
+
+data class LauncherSettings(
+    val yandexToken: String = "",
+    val fullscreenImmersive: Boolean = false,
+    val speedcamOverspeedThresholdKmh: Int = 20,
+    val speedcamSoundEnabled: Boolean = true,
+    val importedSpeedcamName: String? = null,
+    val brightnessLevel: Float = 0.85f,
+    val mcuSoftwareDimEnabled: Boolean = true,
+    val mapStyle: MapStylePref = MapStylePref.DARK_AUTO,
+    val demoGpsEnabled: Boolean = false,
+    val karaokeEnabled: Boolean = true,
+)
+
+class LauncherPreferences(private val context: Context) {
+
+    private object Keys {
+        val YANDEX_TOKEN = stringPreferencesKey("yandex_token")
+        val FULLSCREEN = booleanPreferencesKey("fullscreen_immersive")
+        val OVERSPEED_THRESHOLD = intPreferencesKey("speedcam_overspeed_threshold")
+        val SPEEDCAM_SOUND = booleanPreferencesKey("speedcam_sound_enabled")
+        val SPEEDCAM_FILE_NAME = stringPreferencesKey("speedcam_file_name")
+        val BRIGHTNESS = floatPreferencesKey("brightness_level")
+        val MCU_DIM = booleanPreferencesKey("mcu_software_dim_enabled")
+        val MAP_STYLE = stringPreferencesKey("map_style")
+        val DEMO_GPS = booleanPreferencesKey("demo_gps_enabled")
+        val KARAOKE_ENABLED = booleanPreferencesKey("karaoke_enabled")
+    }
+
+    val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
+        val styleRaw = prefs[Keys.MAP_STYLE]
+        val style = runCatching {
+            if (styleRaw != null) MapStylePref.valueOf(styleRaw) else MapStylePref.DARK_AUTO
+        }.getOrDefault(MapStylePref.DARK_AUTO)
+
+        LauncherSettings(
+            yandexToken = prefs[Keys.YANDEX_TOKEN].orEmpty(),
+            fullscreenImmersive = prefs[Keys.FULLSCREEN] ?: false,
+            speedcamOverspeedThresholdKmh = prefs[Keys.OVERSPEED_THRESHOLD] ?: 20,
+            speedcamSoundEnabled = prefs[Keys.SPEEDCAM_SOUND] ?: true,
+            importedSpeedcamName = prefs[Keys.SPEEDCAM_FILE_NAME],
+            brightnessLevel = (prefs[Keys.BRIGHTNESS] ?: 0.85f).coerceIn(0.05f, 1.0f),
+            mcuSoftwareDimEnabled = prefs[Keys.MCU_DIM] ?: true,
+            mapStyle = style,
+            demoGpsEnabled = prefs[Keys.DEMO_GPS] ?: false,
+            karaokeEnabled = prefs[Keys.KARAOKE_ENABLED] ?: true,
+        )
+    }
+
+    suspend fun setYandexToken(token: String) {
+        context.carLauncherDataStore.edit { it[Keys.YANDEX_TOKEN] = token.trim() }
+    }
+
+    suspend fun setFullscreenImmersive(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.FULLSCREEN] = enabled }
+    }
+
+    suspend fun setOverspeedThreshold(thresholdKmh: Int) {
+        context.carLauncherDataStore.edit { it[Keys.OVERSPEED_THRESHOLD] = thresholdKmh }
+    }
+
+    suspend fun setSpeedcamSoundEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.SPEEDCAM_SOUND] = enabled }
+    }
+
+    suspend fun setImportedSpeedcamName(name: String?) {
+        context.carLauncherDataStore.edit {
+            if (name.isNullOrBlank()) it.remove(Keys.SPEEDCAM_FILE_NAME)
+            else it[Keys.SPEEDCAM_FILE_NAME] = name
+        }
+    }
+
+    suspend fun setBrightnessLevel(level: Float) {
+        context.carLauncherDataStore.edit { it[Keys.BRIGHTNESS] = level.coerceIn(0.05f, 1.0f) }
+    }
+
+    suspend fun setMcuSoftwareDimEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.MCU_DIM] = enabled }
+    }
+
+    suspend fun setMapStyle(style: MapStylePref) {
+        context.carLauncherDataStore.edit { it[Keys.MAP_STYLE] = style.name }
+    }
+
+    suspend fun setDemoGpsEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.DEMO_GPS] = enabled }
+    }
+
+    suspend fun setKaraokeEnabled(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.KARAOKE_ENABLED] = enabled }
+    }
+}

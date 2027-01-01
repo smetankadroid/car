@@ -1,0 +1,94 @@
+package com.rk3326.carlauncher.core.speedcam
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BearingFilterTest {
+
+    @Test
+    fun angularDifferenceHandlesWrapAround() {
+        assertEquals(20.0, GeoMath.angularDifference(350.0, 10.0), 1e-6)
+        assertEquals(20.0, GeoMath.angularDifference(10.0, 350.0), 1e-6)
+        assertEquals(180.0, GeoMath.angularDifference(0.0, 180.0), 1e-6)
+        assertEquals(0.0, GeoMath.angularDifference(270.0, 270.0), 1e-6)
+    }
+
+    @Test
+    fun matchesCameraDirectionRespectsDirType0_1_2() {
+        val camAll = Speedcam(1, 55.75, 37.61, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 90)
+        val camOne = Speedcam(2, 55.75, 37.61, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ONE_DIRECTION, 350)
+        val camBoth = Speedcam(3, 55.75, 37.61, SpeedcamType.STATIC_CAMERA, 60, DirectionType.BOTH_DIRECTIONS, 350)
+
+        // DIRTYPE = 0 matches any bearing
+        assertTrue(GeoMath.matchesCameraDirection(270.0, camAll))
+
+        // DIRTYPE = 1 matches within ±40° across 0/360 seam
+        assertTrue(GeoMath.matchesCameraDirection(20.0, camOne))
+        assertTrue(GeoMath.matchesCameraDirection(320.0, camOne))
+        assertFalse(GeoMath.matchesCameraDirection(170.0, camOne))
+        assertFalse(GeoMath.matchesCameraDirection(90.0, camOne))
+
+        // DIRTYPE = 2 matches both 350° and 170°
+        assertTrue(GeoMath.matchesCameraDirection(15.0, camBoth))
+        assertTrue(GeoMath.matchesCameraDirection(185.0, camBoth))
+        assertFalse(GeoMath.matchesCameraDirection(90.0, camBoth))
+    }
+
+    @Test
+    fun isCameraAheadRejectsCamerasBehindCar() {
+        val carLat = 55.7500
+        val carLon = 37.6100
+        val camNorth = Speedcam(1, 55.7550, 37.6100, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+        val camSouth = Speedcam(2, 55.7450, 37.6100, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+
+        assertTrue(GeoMath.isCameraAhead(carLat, carLon, 0.0, camNorth))
+        assertFalse(GeoMath.isCameraAhead(carLat, carLon, 0.0, camSouth))
+        assertTrue(GeoMath.isCameraAhead(carLat, carLon, 180.0, camSouth))
+    }
+
+    @Test
+    fun alertEngineDetectsOverspeedAndEnforcesAntiSpamCooldowns() {
+        // Camera ~556m north of car, monitoring northbound traffic (0°), limit 60 km/h
+        val cam = Speedcam(42, 55.7550, 37.6100, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ONE_DIRECTION, 0)
+        val index = SpeedcamSpatialIndex(listOf(cam))
+        val engine = SpeedcamAlertEngine(
+            alertRadiusMeters = 1000.0,
+            approachCooldownMs = 30_000L,
+            overspeedCooldownMs = 4_000L,
+        )
+
+        // First approach at 75 km/h (within 60+20 threshold) -> APPROACH_BEEP
+        val a1 = engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 75, overspeedThresholdKmh = 20, nowMs = 10_000L)
+        assertNotNull(a1)
+        assertFalse(a1!!.isOverspeed)
+        assertEquals(SpeedcamSoundEvent.APPROACH_BEEP, a1.soundEvent)
+
+        // 2s later still within threshold -> silenced
+        val a2 = engine.evaluate(index, 55.7505, 37.6100, 0.0, speedKmh = 78, overspeedThresholdKmh = 20, nowMs = 12_000L)
+        assertNotNull(a2)
+        assertEquals(SpeedcamSoundEvent.NONE, a2!!.soundEvent)
+
+        // Overspeed at 86 km/h (> 60+20) -> immediate OVERSPEED_BEEP
+        val a3 = engine.evaluate(index, 55.7510, 37.6100, 0.0, speedKmh = 86, overspeedThresholdKmh = 20, nowMs = 13_000L)
+        assertNotNull(a3)
+        assertTrue(a3!!.isOverspeed)
+        assertEquals(6, a3.excessKmh)
+        assertEquals(SpeedcamSoundEvent.OVERSPEED_BEEP, a3.soundEvent)
+
+        // 2s later still overspeed -> silenced by 4s cooldown
+        val a4 = engine.evaluate(index, 55.7515, 37.6100, 0.0, speedKmh = 88, overspeedThresholdKmh = 20, nowMs = 15_000L)
+        assertEquals(SpeedcamSoundEvent.NONE, a4!!.soundEvent)
+
+        // 5s after overspeed beep -> repeats OVERSPEED_BEEP
+        val a5 = engine.evaluate(index, 55.7520, 37.6100, 0.0, speedKmh = 90, overspeedThresholdKmh = 20, nowMs = 18_500L)
+        assertEquals(SpeedcamSoundEvent.OVERSPEED_BEEP, a5!!.soundEvent)
+
+        // Heading south (180°) -> ignored
+        val a6 = engine.evaluate(index, 55.7500, 37.6100, 180.0, speedKmh = 90, overspeedThresholdKmh = 20, nowMs = 25_000L)
+        assertNull(a6)
+    }
+}

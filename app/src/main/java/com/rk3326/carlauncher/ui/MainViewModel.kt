@@ -1,0 +1,558 @@
+package com.rk3326.carlauncher.ui
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import coil.ImageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import com.rk3326.carlauncher.CarLauncherApp
+import com.rk3326.carlauncher.core.audio.AudioPlayerController
+import com.rk3326.carlauncher.core.audio.PlaybackState
+import com.rk3326.carlauncher.core.lyrics.LrcDocument
+import com.rk3326.carlauncher.core.map.CarLocation
+import com.rk3326.carlauncher.core.map.GpsLocationTracker
+import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
+import com.rk3326.carlauncher.core.speedcam.DirectionType
+import com.rk3326.carlauncher.core.speedcam.Speedcam
+import com.rk3326.carlauncher.core.speedcam.SpeedcamDatasetInfo
+import com.rk3326.carlauncher.core.speedcam.SpeedcamSoundEvent
+import com.rk3326.carlauncher.core.speedcam.SpeedcamType
+import com.rk3326.carlauncher.core.system.AppRepository
+import com.rk3326.carlauncher.core.system.ClockState
+import com.rk3326.carlauncher.core.system.InstalledApp
+import com.rk3326.carlauncher.core.system.LauncherSettings
+import com.rk3326.carlauncher.core.system.MapStylePref
+import com.rk3326.carlauncher.core.system.VolumeState
+import com.rk3326.carlauncher.core.yandex.AuthState
+import com.rk3326.carlauncher.core.yandex.DemoMusicCatalog
+import com.rk3326.carlauncher.core.yandex.PlaylistSummary
+import com.rk3326.carlauncher.core.yandex.Track
+import com.rk3326.carlauncher.ui.theme.PaletteColorExtractor
+import com.rk3326.carlauncher.ui.theme.TrackDynamicColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as CarLauncherApp
+    private val container = app.container
+
+    val appRepository = AppRepository(app, viewModelScope)
+    val gpsTracker = GpsLocationTracker(app, viewModelScope)
+    private val imageLoader = ImageLoader(app)
+
+    val audioController = AudioPlayerController(
+        context = app,
+        scope = viewModelScope,
+        onNextRequested = { nextTrack(fromUser = true) },
+        onPreviousRequested = { previousTrack() },
+        onTrackEnded = { nextTrack(fromUser = false) },
+    )
+
+    val clockState: StateFlow<ClockState> = container.clockTicker.state
+    val volumeState: StateFlow<VolumeState> = container.volumeController.state
+    val brightnessLevel: StateFlow<Float> = container.brightnessController.level
+    val dimOverlayAlpha: StateFlow<Float> = container.brightnessController.dimOverlayAlpha
+    val mcuDimEnabled: StateFlow<Boolean> = container.brightnessController.mcuDimEnabled
+
+    val apps: StateFlow<List<InstalledApp>> = appRepository.apps
+    val authState: StateFlow<AuthState> = container.musicRepository.authState
+    val likedTrackIds: StateFlow<Set<String>> = container.musicRepository.likedTrackIds
+    val playbackState: StateFlow<PlaybackState> = audioController.playbackState
+    val carLocation: StateFlow<CarLocation> = gpsTracker.location
+    val hasGpsFix: StateFlow<Boolean> = gpsTracker.hasGpsFix
+    val speedcamInfo: StateFlow<SpeedcamDatasetInfo> = container.speedcamRepository.datasetInfo
+
+    private val _settings = MutableStateFlow(LauncherSettings())
+    val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
+
+    private val _currentTrack = MutableStateFlow<Track?>(null)
+    val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
+
+    private val _queue = MutableStateFlow<List<Track>>(emptyList())
+    val queue: StateFlow<List<Track>> = _queue.asStateFlow()
+
+    private var currentQueueIndex = 0
+    private var currentBatchId: String? = null
+
+    private val _lyricsDoc = MutableStateFlow(LrcDocument.EMPTY)
+    val lyricsDoc: StateFlow<LrcDocument> = _lyricsDoc.asStateFlow()
+
+    private val _isLyricsLoading = MutableStateFlow(false)
+    val isLyricsLoading: StateFlow<Boolean> = _isLyricsLoading.asStateFlow()
+
+    private val _trackColors = MutableStateFlow(TrackDynamicColors())
+    val trackColors: StateFlow<TrackDynamicColors> = _trackColors.asStateFlow()
+
+    private val _activeAlert = MutableStateFlow<ActiveSpeedcamAlert?>(null)
+    val activeAlert: StateFlow<ActiveSpeedcamAlert?> = _activeAlert.asStateFlow()
+
+    private val _nearbyCameras = MutableStateFlow<List<Speedcam>>(emptyList())
+    val nearbyCameras: StateFlow<List<Speedcam>> = _nearbyCameras.asStateFlow()
+
+    private val _playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
+    val playlists: StateFlow<List<PlaylistSummary>> = _playlists.asStateFlow()
+
+    private val _likedTracksList = MutableStateFlow<List<Track>>(emptyList())
+    val likedTracksList: StateFlow<List<Track>> = _likedTracksList.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<Track>>(emptyList())
+    val searchResults: StateFlow<List<Track>> = _searchResults.asStateFlow()
+
+    private val _isLibraryLoading = MutableStateFlow(false)
+    val isLibraryLoading: StateFlow<Boolean> = _isLibraryLoading.asStateFlow()
+
+    private val _statusToast = MutableStateFlow<String?>(null)
+    val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
+
+    private var trackLoadJob: Job? = null
+    private var paletteJob: Job? = null
+    private var testAlertJob: Job? = null
+    private var lastAppliedToken: String? = null
+
+    init {
+        container.clockTicker.register()
+        container.volumeController.register()
+        appRepository.register()
+        gpsTracker.startRealUpdates()
+
+        observeSettings()
+        observeLocationAndSpeedcams()
+
+        // Start immediately with Demo Mode so karaoke & dynamic theme are ready before any network call
+        val initialDemo = DemoMusicCatalog.tracks
+        _queue.value = initialDemo
+        loadTrackAtIndex(0, autoPlay = false)
+    }
+
+    private fun observeSettings() {
+        viewModelScope.launch {
+            val initial = container.preferences.settingsFlow.first()
+            _settings.value = initial
+            container.brightnessController.setState(
+                level = initial.brightnessLevel,
+                mcuDimEnabled = initial.mcuSoftwareDimEnabled,
+                window = null,
+            )
+            container.speedcamRepository.initialize(initial.importedSpeedcamName)
+            gpsTracker.setDemoRouteEnabled(initial.demoGpsEnabled)
+
+            lastAppliedToken = initial.yandexToken
+            if (initial.yandexToken.isNotBlank()) {
+                val result = container.musicRepository.applyToken(initial.yandexToken)
+                if (result is AuthState.Authenticated) {
+                    loadMyWaveAndPlay(autoPlay = false)
+                }
+            }
+
+            container.preferences.settingsFlow.collectLatest { updated ->
+                _settings.value = updated
+                gpsTracker.setDemoRouteEnabled(updated.demoGpsEnabled)
+                if (updated.yandexToken != lastAppliedToken) {
+                    lastAppliedToken = updated.yandexToken
+                    if (updated.yandexToken.isBlank()) {
+                        container.musicRepository.logout()
+                        _queue.value = DemoMusicCatalog.tracks
+                        loadTrackAtIndex(0, autoPlay = false)
+                    } else {
+                        val auth = container.musicRepository.applyToken(updated.yandexToken)
+                        if (auth is AuthState.Authenticated) {
+                            showToast("Вход выполнен: ${auth.displayName}")
+                            loadMyWaveAndPlay(autoPlay = true)
+                        } else if (auth is AuthState.Error) {
+                            showToast("Ошибка входа: ${auth.message}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeLocationAndSpeedcams() {
+        viewModelScope.launch(Dispatchers.Default) {
+            gpsTracker.location.collectLatest { loc ->
+                if (testAlertJob?.isActive == true) return@collectLatest
+                val index = container.speedcamRepository.index.value
+                val currentSettings = _settings.value
+
+                val nearby = index.queryNearby(loc.latitude, loc.longitude, 2000.0)
+                _nearbyCameras.value = nearby.take(25)
+
+                val alert = container.speedcamAlertEngine.evaluate(
+                    index = index,
+                    carLat = loc.latitude,
+                    carLon = loc.longitude,
+                    carBearingDeg = if (loc.speedKmh >= 4) loc.bearingDeg.toDouble() else Double.NaN,
+                    speedKmh = loc.speedKmh,
+                    overspeedThresholdKmh = currentSettings.speedcamOverspeedThresholdKmh,
+                    nowMs = System.currentTimeMillis(),
+                )
+                _activeAlert.value = alert
+                if (alert != null && alert.soundEvent != SpeedcamSoundEvent.NONE) {
+                    container.speedcamSoundPlayer.play(alert.soundEvent, currentSettings.speedcamSoundEnabled)
+                }
+            }
+        }
+    }
+
+    fun onLocationPermissionGranted() {
+        gpsTracker.startRealUpdates()
+    }
+
+    fun loadMyWaveAndPlay(autoPlay: Boolean = true) {
+        viewModelScope.launch {
+            _isLibraryLoading.value = true
+            val seed = _currentTrack.value?.takeUnless { it.isDemo }?.id
+            container.musicRepository.fetchMyWave(seed).fold(
+                onSuccess = { batch ->
+                    currentBatchId = batch.batchId
+                    if (batch.tracks.isNotEmpty()) {
+                        _queue.value = batch.tracks
+                        loadTrackAtIndex(0, autoPlay = autoPlay)
+                    }
+                },
+                onFailure = { err ->
+                    showToast("Не удалось загрузить «Мою волну»: ${err.message}")
+                },
+            )
+            _isLibraryLoading.value = false
+        }
+    }
+
+    fun playFromQueue(tracks: List<Track>, startIndex: Int) {
+        if (tracks.isEmpty()) return
+        _queue.value = tracks
+        currentBatchId = null
+        loadTrackAtIndex(startIndex.coerceIn(0, tracks.lastIndex), autoPlay = true)
+    }
+
+    fun togglePlayPause() = audioController.togglePlayPause()
+
+    fun seekTo(positionMs: Long) = audioController.seekTo(positionMs)
+
+    fun nextTrack(fromUser: Boolean) {
+        val current = _currentTrack.value
+        val playedSec = playbackState.value.positionMs / 1000.0
+        if (current != null && !current.isDemo && currentBatchId != null) {
+            viewModelScope.launch {
+                val event = if (fromUser) "skip" else "trackFinished"
+                container.musicRepository.sendWaveFeedback(event, current.id, currentBatchId, playedSec)
+            }
+        }
+
+        val list = _queue.value
+        if (list.isEmpty()) return
+        val nextIndex = currentQueueIndex + 1
+        if (nextIndex < list.size) {
+            loadTrackAtIndex(nextIndex, autoPlay = true)
+        } else if (!container.musicRepository.isDemoMode) {
+            loadMyWaveAndPlay(autoPlay = true)
+        } else {
+            loadTrackAtIndex(0, autoPlay = true)
+        }
+    }
+
+    fun previousTrack() {
+        if (playbackState.value.positionMs > 4_000L) {
+            audioController.seekTo(0L)
+            return
+        }
+        val list = _queue.value
+        if (list.isEmpty()) return
+        val prevIndex = if (currentQueueIndex > 0) currentQueueIndex - 1 else list.lastIndex
+        loadTrackAtIndex(prevIndex, autoPlay = true)
+    }
+
+    fun toggleLikeCurrent() {
+        val track = _currentTrack.value ?: return
+        viewModelScope.launch {
+            container.musicRepository.toggleLike(track).fold(
+                onSuccess = { liked ->
+                    showToast(if (liked) "Добавлено в «Мне нравится»" else "Удалено из «Мне нравится»")
+                },
+                onFailure = { err ->
+                    showToast("Ошибка лайка: ${err.message}")
+                },
+            )
+        }
+    }
+
+    private fun loadTrackAtIndex(index: Int, autoPlay: Boolean) {
+        val list = _queue.value
+        if (index !in list.indices) return
+        currentQueueIndex = index
+        val track = list[index]
+        _currentTrack.value = track
+        _lyricsDoc.value = LrcDocument.EMPTY
+        _isLyricsLoading.value = true
+
+        extractPaletteForTrack(track)
+
+        trackLoadJob?.cancel()
+        trackLoadJob = viewModelScope.launch {
+            // Load lyrics concurrently so karaoke appears fast
+            launch {
+                val doc = container.lyricsRepository.loadLyrics(
+                    trackId = track.id,
+                    artist = track.artist,
+                    title = track.title,
+                    durationMs = track.durationMs,
+                    demoLrc = track.demoLrc,
+                    yandexLyricsProvider = if (!track.isDemo) {
+                        { container.musicRepository.fetchYandexLyrics(track) }
+                    } else {
+                        null
+                    },
+                )
+                if (_currentTrack.value?.id == track.id) {
+                    _lyricsDoc.value = doc
+                    _isLyricsLoading.value = false
+                }
+            }
+
+            if (track.isDemo) {
+                audioController.startDemoTrack(durationMs = track.durationMs, autoPlay = autoPlay)
+            } else {
+                container.musicRepository.resolveStreamUrl(track).fold(
+                    onSuccess = { url ->
+                        if (_currentTrack.value?.id == track.id) {
+                            audioController.playStream(
+                                url = url,
+                                title = track.title,
+                                artist = track.artist,
+                                durationMs = track.durationMs,
+                                autoPlay = autoPlay,
+                            )
+                            currentBatchId?.let { bid ->
+                                container.musicRepository.sendWaveFeedback("trackStarted", track.id, bid)
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        showToast("Поток недоступен: ${err.message}")
+                    },
+                )
+            }
+        }
+    }
+
+    private fun extractPaletteForTrack(track: Track) {
+        paletteJob?.cancel()
+        paletteJob = viewModelScope.launch {
+            if (track.isDemo || track.coverUrl.isNullOrBlank()) {
+                _trackColors.value = PaletteColorExtractor.fromHex(
+                    accentHex = track.demoAccentHex,
+                    secondaryHex = track.demoSecondaryHex,
+                )
+                return@launch
+            }
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = ImageRequest.Builder(app)
+                        .data(track.coverUrl)
+                        .size(128)
+                        .allowHardware(false)
+                        .build()
+                    val result = imageLoader.execute(req)
+                    if (result is SuccessResult) {
+                        (result.drawable as? BitmapDrawable)?.bitmap
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+            }
+            if (bitmap != null && _currentTrack.value?.id == track.id) {
+                _trackColors.value = PaletteColorExtractor.extractFromBitmap(bitmap)
+            }
+        }
+    }
+
+    // Library actions
+    fun refreshPlaylists() {
+        viewModelScope.launch {
+            _isLibraryLoading.value = true
+            container.musicRepository.fetchPlaylists().onSuccess { _playlists.value = it }
+            _isLibraryLoading.value = false
+        }
+    }
+
+    fun openPlaylist(playlist: PlaylistSummary) {
+        viewModelScope.launch {
+            _isLibraryLoading.value = true
+            container.musicRepository.fetchPlaylistTracks(playlist).fold(
+                onSuccess = { tracks ->
+                    if (tracks.isNotEmpty()) {
+                        playFromQueue(tracks, 0)
+                        showToast("Плейлист: ${playlist.title}")
+                    }
+                },
+                onFailure = { err -> showToast("Ошибка плейлиста: ${err.message}") },
+            )
+            _isLibraryLoading.value = false
+        }
+    }
+
+    fun refreshLikedTracks() {
+        viewModelScope.launch {
+            _isLibraryLoading.value = true
+            container.musicRepository.fetchLikedTracks().onSuccess { _likedTracksList.value = it }
+            _isLibraryLoading.value = false
+        }
+    }
+
+    fun searchTracks(query: String) {
+        viewModelScope.launch {
+            _isLibraryLoading.value = true
+            container.musicRepository.searchTracks(query).onSuccess { _searchResults.value = it }
+            _isLibraryLoading.value = false
+        }
+    }
+
+    // System controls
+    fun volumeUp() = container.volumeController.increment()
+    fun volumeDown() = container.volumeController.decrement()
+
+    fun setBrightness(level: Float, window: android.view.Window?) {
+        container.brightnessController.setState(level, _settings.value.mcuSoftwareDimEnabled, window)
+        viewModelScope.launch { container.preferences.setBrightnessLevel(level) }
+    }
+
+    fun setMcuDimEnabled(enabled: Boolean, window: android.view.Window?) {
+        container.brightnessController.setState(_settings.value.brightnessLevel, enabled, window)
+        viewModelScope.launch { container.preferences.setMcuSoftwareDimEnabled(enabled) }
+    }
+
+    fun applyWindowBrightness(window: android.view.Window) {
+        container.brightnessController.applyWindowOnly(window)
+    }
+
+    fun setYandexToken(token: String) {
+        viewModelScope.launch { container.preferences.setYandexToken(token) }
+    }
+
+    fun setFullscreen(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setFullscreenImmersive(enabled) }
+    }
+
+    fun setOverspeedThreshold(thresholdKmh: Int) {
+        viewModelScope.launch { container.preferences.setOverspeedThreshold(thresholdKmh) }
+    }
+
+    fun setSpeedcamSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSpeedcamSoundEnabled(enabled) }
+    }
+
+    fun setMapStyle(style: MapStylePref) {
+        viewModelScope.launch { container.preferences.setMapStyle(style) }
+    }
+
+    fun setDemoGpsEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setDemoGpsEnabled(enabled) }
+    }
+
+    fun toggleKaraokeEnabled() {
+        viewModelScope.launch { container.preferences.setKaraokeEnabled(!_settings.value.karaokeEnabled) }
+    }
+
+    fun importSpeedcamFile(uri: Uri) {
+        viewModelScope.launch {
+            container.speedcamRepository.importFromUri(uri).fold(
+                onSuccess = { info ->
+                    container.speedcamAlertEngine.reset()
+                    container.preferences.setImportedSpeedcamName(info.sourceName)
+                    showToast("Загружено камер: ${info.count} (${info.sourceName})")
+                },
+                onFailure = { err ->
+                    showToast("Ошибка импорта: ${err.message}")
+                },
+            )
+        }
+    }
+
+    fun resetSpeedcamToDemo() {
+        viewModelScope.launch {
+            container.speedcamRepository.clearImportedDataset()
+            container.speedcamAlertEngine.reset()
+            container.preferences.setImportedSpeedcamName(null)
+            showToast("Восстановлена встроенная демо-база камер")
+        }
+    }
+
+    fun triggerTestSpeedcamAlert() {
+        testAlertJob?.cancel()
+        testAlertJob = viewModelScope.launch {
+            val cam = Speedcam(
+                id = -1,
+                latitude = 55.7558,
+                longitude = 37.6173,
+                type = SpeedcamType.STATIC_CAMERA,
+                speedLimitKmh = 60,
+                dirType = DirectionType.ONE_DIRECTION,
+                directionDeg = 0,
+            )
+            _activeAlert.value = ActiveSpeedcamAlert(
+                camera = cam,
+                distanceMeters = 320,
+                isOverspeed = true,
+                currentSpeedKmh = 88,
+                excessKmh = (88 - (60 + _settings.value.speedcamOverspeedThresholdKmh)).coerceAtLeast(1),
+                soundEvent = SpeedcamSoundEvent.OVERSPEED_BEEP,
+            )
+            container.speedcamSoundPlayer.play(
+                SpeedcamSoundEvent.OVERSPEED_BEEP,
+                enabled = _settings.value.speedcamSoundEnabled,
+            )
+            delay(5_000L)
+            _activeAlert.value = null
+        }
+    }
+
+    fun showToast(message: String) {
+        _statusToast.value = message
+        viewModelScope.launch {
+            delay(3_200L)
+            if (_statusToast.value == message) _statusToast.value = null
+        }
+    }
+
+    override fun onCleared() {
+        container.clockTicker.unregister()
+        container.volumeController.unregister()
+        appRepository.unregister()
+        gpsTracker.release()
+        audioController.release()
+        super.onCleared()
+    }
+
+    companion object {
+        fun generateDemoCoverBitmap(accentArgb: Int, secondaryArgb: Int): Bitmap {
+            val size = 128
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, size.toFloat(), size.toFloat(),
+                    accentArgb, secondaryArgb, Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+            return bmp
+        }
+    }
+}

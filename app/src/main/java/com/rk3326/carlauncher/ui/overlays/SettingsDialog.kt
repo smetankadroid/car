@@ -1,0 +1,541 @@
+package com.rk3326.carlauncher.ui.overlays
+
+import android.annotation.SuppressLint
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.rk3326.carlauncher.core.speedcam.SpeedcamDatasetInfo
+import com.rk3326.carlauncher.core.system.LauncherSettings
+import com.rk3326.carlauncher.core.system.MapStylePref
+import com.rk3326.carlauncher.core.yandex.AuthState
+import com.rk3326.carlauncher.ui.theme.CarColors
+import com.rk3326.carlauncher.ui.theme.LocalTrackColors
+
+private const val YANDEX_OAUTH_URL =
+    "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
+
+@Composable
+fun SettingsDialog(
+    settings: LauncherSettings,
+    authState: AuthState,
+    speedcamInfo: SpeedcamDatasetInfo,
+    showBackButton: Boolean,
+    hasLocationPermission: Boolean,
+    hasWriteSettings: Boolean,
+    isDefaultHome: Boolean,
+    onSaveToken: (String) -> Unit,
+    onLogoutYandex: () -> Unit,
+    onPickSpeedcamFile: () -> Unit,
+    onResetSpeedcamDemo: () -> Unit,
+    onTestSpeedcamAlert: () -> Unit,
+    onChangeThreshold: (Int) -> Unit,
+    onToggleSpeedcamSound: (Boolean) -> Unit,
+    onToggleDemoGps: (Boolean) -> Unit,
+    onToggleFullscreen: (Boolean) -> Unit,
+    onToggleMcuDim: (Boolean) -> Unit,
+    onChangeMapStyle: (MapStylePref) -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onOpenWriteSettings: () -> Unit,
+    onOpenHomeSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    var tokenInput by remember(settings.yandexToken) { mutableStateOf(settings.yandexToken) }
+    var showOAuthWebView by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xE0070A0F))
+            .padding(18.dp),
+    ) {
+        if (showOAuthWebView) {
+            YandexOAuthWebViewOverlay(
+                onTokenExtracted = { extracted ->
+                    tokenInput = extracted
+                    showOAuthWebView = false
+                    onSaveToken(extracted)
+                },
+                onClose = { showOAuthWebView = false },
+            )
+            return@Box
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(28.dp))
+                .background(CarColors.SurfaceCard)
+                .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(28.dp))
+                .padding(20.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (showBackButton) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CarColors.SurfaceCardAlt)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Назад",
+                            tint = CarColors.TextPrimary,
+                        )
+                    }
+                }
+                Text(
+                    text = "Настройки АвтоЛаунчера",
+                    color = CarColors.TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Закрыть",
+                        tint = CarColors.TextSecondary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                // Left column: Yandex Music & Speedcams
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    SectionCard(title = "Яндекс.Музыка (OAuth)") {
+                        val statusText = when (authState) {
+                            AuthState.DemoMode -> "Статус: Демо-режим (токен не задан)"
+                            AuthState.Checking -> "Статус: Проверка токена…"
+                            is AuthState.Authenticated -> "Вошёл: ${authState.displayName} (uid ${authState.uid})"
+                            is AuthState.Error -> "Ошибка: ${authState.message}"
+                        }
+                        Text(
+                            text = statusText,
+                            color = when (authState) {
+                                is AuthState.Authenticated -> CarColors.SuccessGreen
+                                is AuthState.Error -> CarColors.OverspeedRed
+                                else -> CarColors.TextSecondary
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = { tokenInput = it },
+                            label = { Text("OAuth-токен Яндекс.Музыки") },
+                            placeholder = { Text("y0_AgAAAA...") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = trackColors.accent,
+                                unfocusedBorderColor = CarColors.SurfaceBorder,
+                                focusedTextColor = CarColors.TextPrimary,
+                                unfocusedTextColor = CarColors.TextPrimary,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onSaveToken(tokenInput) },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Сохранить")
+                            }
+                            OutlinedButton(
+                                onClick = { showOAuthWebView = true },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Вход (WebView)")
+                            }
+                        }
+                        if (authState is AuthState.Authenticated) {
+                            OutlinedButton(
+                                onClick = {
+                                    tokenInput = ""
+                                    onLogoutYandex()
+                                },
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.OverspeedRed),
+                            ) {
+                                Text("Выйти (включить демо-режим)")
+                            }
+                        }
+                        Text(
+                            text = "Если WebView не подходит на ГУ, получите токен на телефоне/ПК и вставьте вручную (подробности в README.md).",
+                            color = CarColors.TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+
+                    SectionCard(title = "База камер (speedcam.txt)") {
+                        Text(
+                            text = "${speedcamInfo.sourceName} • ${speedcamInfo.count} точек",
+                            color = CarColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onPickSpeedcamFile,
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Выбрать speedcam.txt")
+                            }
+                            OutlinedButton(
+                                onClick = onTestSpeedcamAlert,
+                                modifier = Modifier.height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Тест")
+                            }
+                        }
+                        if (speedcamInfo.isUserImported) {
+                            OutlinedButton(
+                                onClick = onResetSpeedcamDemo,
+                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Сбросить к демо-базе")
+                            }
+                        }
+
+                        Text(
+                            text = "Порог превышения (км/ч):",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0, 10, 15, 20).forEach { threshold ->
+                                val selected = settings.speedcamOverspeedThresholdKmh == threshold
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeThreshold(threshold) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (threshold == 0) "0" else "+$threshold",
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+
+                        SwitchRow(
+                            title = "Звуковые сигналы камер (SoundPool)",
+                            checked = settings.speedcamSoundEnabled,
+                            onCheckedChange = onToggleSpeedcamSound,
+                        )
+                        SwitchRow(
+                            title = "Демо GPS-маршрут (симуляция движения)",
+                            subtitle = "Проезд по Москве мимо демо-камер для теста в помещении",
+                            checked = settings.demoGpsEnabled,
+                            onCheckedChange = onToggleDemoGps,
+                        )
+                    }
+                }
+
+                // Right column: Display, Map & Permissions
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    SectionCard(title = "Экран и карта") {
+                        SwitchRow(
+                            title = "Полноэкранный режим",
+                            subtitle = "Скрывает системный бар. Кнопка «Назад» появится внутри оверлеев.",
+                            checked = settings.fullscreenImmersive,
+                            onCheckedChange = onToggleFullscreen,
+                        )
+                        SwitchRow(
+                            title = "Программное затемнение (MCU)",
+                            subtitle = "Накладывает лёгкий чёрный слой, если ГУ игнорирует системную яркость",
+                            checked = settings.mcuSoftwareDimEnabled,
+                            onCheckedChange = onToggleMcuDim,
+                        )
+                        Text(
+                            text = "Стиль 2D-карты MapLibre:",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MapStylePref.entries.forEach { style ->
+                                val selected = settings.mapStyle == style
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeMapStyle(style) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = style.labelRu,
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SectionCard(title = "Разрешения и система") {
+                        PermissionRow(
+                            title = "Геолокация (GPS / скорость / камеры)",
+                            granted = hasLocationPermission,
+                            actionLabel = "Выдать",
+                            onClick = onRequestLocationPermission,
+                        )
+                        PermissionRow(
+                            title = "Системная яркость (WRITE_SETTINGS)",
+                            granted = hasWriteSettings,
+                            actionLabel = "Открыть",
+                            onClick = onOpenWriteSettings,
+                        )
+                        PermissionRow(
+                            title = "Лаунчер по умолчанию (HOME)",
+                            granted = isDefaultHome,
+                            actionLabel = "Выбрать",
+                            onClick = onOpenHomeSettings,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(CarColors.SurfaceCardAlt)
+            .border(1.dp, CarColors.SurfaceBorder.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = title,
+            color = CarColors.TextPrimary,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        content()
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, color = CarColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(text = subtitle, color = CarColors.TextSecondary, fontSize = 12.sp)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    granted: Boolean,
+    actionLabel: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(CarColors.SurfaceCard)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            contentDescription = null,
+            tint = if (granted) CarColors.SuccessGreen else CarColors.WarningAmber,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = title,
+            color = CarColors.TextPrimary,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedButton(onClick = onClick, shape = RoundedCornerShape(12.dp)) {
+            Text(if (granted) "ОК" else actionLabel)
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun YandexOAuthWebViewOverlay(
+    onTokenExtracted: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(28.dp))
+            .background(CarColors.SurfaceCard)
+            .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(28.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Авторизация Яндекс.Музыки",
+                color = CarColors.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            IconButton(onClick = onClose) {
+                Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = CarColors.TextSecondary)
+            }
+        }
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val url = request?.url?.toString().orEmpty()
+                            extractAccessToken(url)?.let { token ->
+                                onTokenExtracted(token)
+                                return true
+                            }
+                            return false
+                        }
+
+                        override fun onPageStarted(
+                            view: WebView?,
+                            url: String?,
+                            favicon: android.graphics.Bitmap?,
+                        ) {
+                            url?.let { extractAccessToken(it)?.let(onTokenExtracted) }
+                        }
+                    }
+                    loadUrl(YANDEX_OAUTH_URL)
+                }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+    }
+}
+
+private fun extractAccessToken(url: String): String? {
+    val idx = url.indexOf("access_token=")
+    if (idx < 0) return null
+    val tail = url.substring(idx + "access_token=".length)
+    val token = tail.substringBefore('&').substringBefore('#').trim()
+    return token.takeIf { it.isNotEmpty() }
+}
