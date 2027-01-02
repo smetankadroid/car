@@ -45,4 +45,5 @@
 
 # Remote Phone Setup DTOs & ZXing QR
 -keep class com.rk3326.carlauncher.core.remote.** { *; }
+-keep class com.rk3326.carlauncher.core.video.** { *; }
 -dontwarn com.google.zxing.**

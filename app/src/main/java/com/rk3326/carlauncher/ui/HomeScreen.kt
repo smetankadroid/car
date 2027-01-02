@@ -46,6 +46,7 @@ import com.rk3326.carlauncher.ui.overlays.BrightnessPopup
 import com.rk3326.carlauncher.ui.overlays.LibrarySheet
 import com.rk3326.carlauncher.ui.overlays.OfflineMapsSheet
 import com.rk3326.carlauncher.ui.overlays.PhoneSetupDialog
+import com.rk3326.carlauncher.ui.overlays.VideoTheaterOverlay
 import com.rk3326.carlauncher.ui.overlays.OnboardingWizard
 import com.rk3326.carlauncher.ui.overlays.PlaceSearchSheet
 import com.rk3326.carlauncher.ui.overlays.RadioDiagnosticsDialog
@@ -120,6 +121,7 @@ fun HomeScreen(
     val likedDownloadProgress by viewModel.likedDownloadProgress.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val phoneSetupState by viewModel.phoneSetupState.collectAsStateWithLifecycle()
+    val videoBookmarks by viewModel.videoBookmarks.collectAsStateWithLifecycle()
 
     val isLiked = remember(currentTrack?.id, likedIds) {
         currentTrack?.id?.let { it in likedIds } ?: false
@@ -144,6 +146,7 @@ fun HomeScreen(
     var libraryInitialSection by remember { mutableStateOf(MusicFeedSection.MY_WAVE) }
     var showSettings by remember { mutableStateOf(false) }
     var showPhoneSetup by remember { mutableStateOf(false) }
+    var showVideo by remember { mutableStateOf(false) }
     var showRadioDiagnostics by remember { mutableStateOf(false) }
     var showPlaceSearch by remember { mutableStateOf(false) }
     var searchForWaypoint by remember { mutableStateOf(false) }
@@ -156,12 +159,16 @@ fun HomeScreen(
     BackHandler(
         enabled = !showOnboarding && (
             showBrightness || showWeather || showApps || showLibrary ||
-                showSettings || showPhoneSetup || showRadioDiagnostics || showPlaceSearch || showOfflineMaps
+                showSettings || showPhoneSetup || showVideo || showRadioDiagnostics || showPlaceSearch || showOfflineMaps
             ),
     ) {
         when {
             showRadioDiagnostics -> showRadioDiagnostics = false
             showPhoneSetup -> showPhoneSetup = false
+            showVideo -> {
+                showVideo = false
+                viewModel.onVideoTheaterClosed()
+            }
             showOfflineMaps -> showOfflineMaps = false
             showSettings -> showSettings = false
             showPlaceSearch -> {
@@ -208,6 +215,10 @@ fun HomeScreen(
                 onNext = { viewModel.nextTrack(fromUser = true) },
                 onToggleLike = { viewModel.toggleLikeCurrent() },
                 onOpenStockRadio = { viewModel.openStockRadioApp() },
+                onOpenVideo = {
+                    showVideo = true
+                    viewModel.onVideoTheaterOpened()
+                },
                 onOpenBrightness = { showBrightness = true },
                 onOpenApps = { showApps = true },
                 modifier = Modifier.weight(railWeight),
@@ -488,6 +499,22 @@ fun HomeScreen(
                 onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
                 onOpenHomeSettings = { PermissionHelper.openHomeLauncherSettings(context) },
                 onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showVideo) {
+            VideoTheaterOverlay(
+                bookmarks = videoBookmarks,
+                onAddBookmark = { title, url -> viewModel.addVideoBookmark(title, url) },
+                onRemoveBookmark = { id -> viewModel.removeVideoBookmark(id) },
+                onOpenPhoneSetup = {
+                    showPhoneSetup = true
+                },
+                onShowToast = { msg -> viewModel.showToast(msg) },
+                onDismiss = {
+                    showVideo = false
+                    viewModel.onVideoTheaterClosed()
+                },
             )
         }
 

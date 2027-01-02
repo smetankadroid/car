@@ -1,6 +1,7 @@
 package com.rk3326.carlauncher.core.remote
 
 import com.rk3326.carlauncher.core.navigation.SavedPlace
+import com.rk3326.carlauncher.core.video.VideoBookmark
 import kotlinx.serialization.Serializable
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -27,6 +28,7 @@ data class PhoneSetupStateDto(
     val speedcamSoundEnabled: Boolean = true,
     val speedcamVoiceEnabled: Boolean = true,
     val speedcamVoiceMarginKmh: Int = 10,
+    val videoBookmarks: List<VideoBookmark> = emptyList(),
 )
 
 @Serializable
@@ -49,6 +51,9 @@ data class PhoneSetupPatch(
     val speedcamSoundEnabled: Boolean? = null,
     val speedcamVoiceEnabled: Boolean? = null,
     val speedcamVoiceMarginKmh: Int? = null,
+    val addVideoUrl: String? = null,
+    val addVideoTitle: String? = null,
+    val removeVideoBookmarkId: String? = null,
 )
 
 @Serializable

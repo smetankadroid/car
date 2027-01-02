@@ -11,6 +11,8 @@ import com.rk3326.carlauncher.core.remote.PlaceResultDto
 import com.rk3326.carlauncher.core.speedcam.RouteCameraMatch
 import com.rk3326.carlauncher.core.speedcam.SpeedcamSpatialIndex
 import com.rk3326.carlauncher.core.update.UpdateUiState
+import com.rk3326.carlauncher.core.video.VideoBookmark
+import com.rk3326.carlauncher.core.video.VideoBookmarks
 import com.rk3326.carlauncher.BuildConfig
 import org.maplibre.android.MapLibre
 import android.app.Application
@@ -249,6 +251,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _favoritePlaces = MutableStateFlow<List<SavedPlace>>(emptyList())
     val favoritePlaces: StateFlow<List<SavedPlace>> = _favoritePlaces.asStateFlow()
 
+    private val _videoBookmarks = MutableStateFlow(VideoBookmarks.defaults)
+    val videoBookmarks: StateFlow<List<VideoBookmark>> = _videoBookmarks.asStateFlow()
+    private var resumeMusicAfterVideo: Boolean = false
+
     private val _navCameraPulse = MutableStateFlow(0)
     val navCameraPulse: StateFlow<Int> = _navCameraPulse.asStateFlow()
 
@@ -377,6 +383,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _homePlace.value = parseSavedPlace(initial.homePlaceJson)
             _workPlace.value = parseSavedPlace(initial.workPlaceJson)
             _favoritePlaces.value = parseFavoritePlaces(initial.favoritePlacesJson)
+            _videoBookmarks.value = VideoBookmarks.defaults + VideoBookmarks.parseCustom(initial.customVideoBookmarksJson)
             val initialCustomRadio = parseCustomRadioMapping(initial.customRadioMappingJson)
             _customRadioMapping.value = initialCustomRadio
             container.fmRadioController.setStockRadioPackage(initial.stockRadioPackage)
@@ -426,6 +433,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _homePlace.value = newHome
                 _workPlace.value = newWork
                 _favoritePlaces.value = parseFavoritePlaces(updated.favoritePlacesJson)
+                _videoBookmarks.value = VideoBookmarks.defaults + VideoBookmarks.parseCustom(updated.customVideoBookmarksJson)
                 _effectiveMapStyle.value = computeEffectiveMapStyle(updated, _solarTimes.value)
 
                 val mappedRadio = parseCustomRadioMapping(updated.customRadioMappingJson)
@@ -2311,6 +2319,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             speedcamSoundEnabled = st.speedcamSoundEnabled,
             speedcamVoiceEnabled = st.speedcamVoiceEnabled,
             speedcamVoiceMarginKmh = st.speedcamVoiceMarginKmh,
+            videoBookmarks = _videoBookmarks.value,
         )
     }
 
@@ -2375,6 +2384,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         patch.speedcamSoundEnabled?.let { setSpeedcamSoundEnabled(it) }
         patch.speedcamVoiceEnabled?.let { setSpeedcamVoiceEnabled(it) }
         patch.speedcamVoiceMarginKmh?.let { setSpeedcamVoiceMargin(it.coerceIn(0, 40)) }
+        if (!patch.addVideoUrl.isNullOrBlank()) {
+            if (addVideoBookmark(patch.addVideoTitle.orEmpty(), patch.addVideoUrl)) {
+                applied.add("ссылка в «Видео»")
+            }
+        }
+        if (!patch.removeVideoBookmarkId.isNullOrBlank()) {
+            removeVideoBookmark(patch.removeVideoBookmarkId)
+            applied.add("удалена ссылка из «Видео»")
+        }
 
         val msg = if (applied.isNotEmpty()) {
             "Получено с телефона: ${applied.joinToString(", ")}"
@@ -2392,6 +2410,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val msg = "Загружено камер: ${info.count} (${info.sourceName})"
             showToast(msg)
             msg
+        }
+    }
+
+    // ---------- Fullscreen Video Theater ----------
+
+    fun onVideoTheaterOpened() {
+        resumeMusicAfterVideo = isActiveSourcePlaying.value && !userManuallyPausedOrSwitched
+        if (isActiveSourcePlaying.value) {
+            if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
+                container.fmRadioController.muteOrPause()
+            } else {
+                audioController.pause()
+            }
+        }
+    }
+
+    fun onVideoTheaterClosed() {
+        if (resumeMusicAfterVideo && !userManuallyPausedOrSwitched) {
+            if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
+                if (container.fmRadioController.state.value.isMuted) {
+                    container.fmRadioController.togglePlayPause()
+                }
+            } else {
+                audioController.play()
+            }
+        }
+        resumeMusicAfterVideo = false
+    }
+
+    fun addVideoBookmark(rawTitle: String, rawUrl: String): Boolean {
+        val normalized = VideoBookmarks.normalizeUrl(rawUrl)
+        if (normalized == null) {
+            showToast("Некорректная ссылка")
+            return false
+        }
+        val title = rawTitle.trim().ifBlank { VideoBookmarks.titleFromUrl(normalized) }
+        val custom = _videoBookmarks.value.filter { !it.isBuiltIn }
+        if (custom.any { it.url.equals(normalized, ignoreCase = true) }) {
+            showToast("Эта ссылка уже сохранена")
+            return true
+        }
+        val updated = custom + VideoBookmark(
+            id = "custom_${System.currentTimeMillis()}",
+            title = title,
+            url = normalized,
+            isBuiltIn = false,
+        )
+        _videoBookmarks.value = VideoBookmarks.defaults + updated
+        viewModelScope.launch {
+            container.preferences.setCustomVideoBookmarksJson(VideoBookmarks.serializeCustom(updated))
+            showToast("Добавлено в «Видео»: $title")
+        }
+        return true
+    }
+
+    fun removeVideoBookmark(id: String) {
+        val updated = _videoBookmarks.value.filter { !it.isBuiltIn && it.id != id }
+        _videoBookmarks.value = VideoBookmarks.defaults + updated
+        viewModelScope.launch {
+            container.preferences.setCustomVideoBookmarksJson(VideoBookmarks.serializeCustom(updated))
+            showToast("Ссылка удалена")
         }
     }
 

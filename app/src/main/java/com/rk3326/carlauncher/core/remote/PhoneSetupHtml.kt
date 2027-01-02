@@ -165,6 +165,19 @@ object PhoneSetupHtml {
 </div>
 
 <div class="card">
+  <h2>Видео (ссылки)</h2>
+  <p>Добавьте свои сайты — они появятся плитками в разделе «Видео» рядом с Rutube и VK Видео.</p>
+  <label class="field" for="vid-url">Ссылка</label>
+  <input id="vid-url" type="text" placeholder="https://..." autocomplete="off">
+  <label class="field" for="vid-title">Название (необязательно)</label>
+  <input id="vid-title" type="text" placeholder="Например: Сериалы" autocomplete="off">
+  <div class="row">
+    <button type="button" class="primary" onclick="addVideoLink()">Добавить на магнитолу</button>
+  </div>
+  <div id="vid-list" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
   <h2>База камер</h2>
   <p id="cam-status">Загрузка…</p>
   <input id="cam-file" type="file" accept=".txt,.gz,.dat,*/*">
@@ -264,6 +277,7 @@ async function loadState() {
     markPills('cache-pills', s.trackCacheLimitMb);
     markPills('theme-pills', s.dayNightMode);
     markPills('thr-pills', s.speedcamOverspeedThresholdKmh);
+    renderVideoLinks(s.videoBookmarks || []);
   } catch (e) {
     toast('Ошибка связи: ' + e.message, true);
   }
@@ -366,6 +380,50 @@ async function savePlace(which, it) {
     await postPatch(which === 'home' ? { homePlace: place } : { workPlace: place });
     toast(which === 'home' ? 'Дом сохранён' : 'Работа сохранена', false);
     document.getElementById('place-results').innerHTML = '';
+    setTimeout(loadState, 400);
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderVideoLinks(items) {
+  const box = document.getElementById('vid-list');
+  if (!box) return;
+  box.innerHTML = '';
+  const custom = items.filter(it => !it.isBuiltIn);
+  if (!custom.length) { box.innerHTML = '<p class="muted">Своих ссылок пока нет.</p>'; return; }
+  custom.forEach(it => {
+    const div = document.createElement('div');
+    div.className = 'search-item';
+    const title = document.createElement('strong');
+    title.textContent = it.title;
+    const sub = document.createElement('small');
+    sub.textContent = it.url;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'danger';
+    del.textContent = 'Удалить';
+    del.onclick = () => removeVideoLink(it.id);
+    div.append(title, sub, del);
+    box.append(div);
+  });
+}
+
+async function addVideoLink() {
+  const url = document.getElementById('vid-url').value.trim();
+  const title = document.getElementById('vid-title').value.trim();
+  if (!url) { toast('Введите ссылку', true); return; }
+  try {
+    await postPatch({ addVideoUrl: url, addVideoTitle: title || null });
+    document.getElementById('vid-url').value = '';
+    document.getElementById('vid-title').value = '';
+    toast('Ссылка добавлена в «Видео»', false);
+    setTimeout(loadState, 400);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function removeVideoLink(id) {
+  try {
+    await postPatch({ removeVideoBookmarkId: id });
+    toast('Ссылка удалена', false);
     setTimeout(loadState, 400);
   } catch (e) { toast(e.message, true); }
 }

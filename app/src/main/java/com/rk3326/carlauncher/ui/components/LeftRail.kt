@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -77,6 +78,7 @@ fun LeftRail(
     onNext: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenStockRadio: () -> Unit,
+    onOpenVideo: () -> Unit,
     onOpenBrightness: () -> Unit,
     onOpenApps: () -> Unit,
     modifier: Modifier = Modifier,
@@ -238,11 +240,27 @@ fun LeftRail(
                 }
             }
 
-            // Bottom utility stack: Brightness & Apps
+            // Bottom utility stack: Video, Brightness & Apps
             Column(
-                verticalArrangement = Arrangement.spacedBy(stackSpacing),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else stackSpacing),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = brightW, height = if (compact) 32.dp else 40.dp)
+                        .clip(RoundedCornerShape(if (compact) 11.dp else 14.dp))
+                        .background(CarColors.SurfaceCardAlt)
+                        .clickable(onClick = onOpenVideo),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OndemandVideo,
+                        contentDescription = "Видео",
+                        tint = Color(0xFFFF6B81),
+                        modifier = Modifier.size(if (compact) 19.dp else 22.dp),
+                    )
+                }
+
                 Column(
                     modifier = Modifier
                         .size(width = brightW, height = brightH)

@@ -64,6 +64,7 @@ data class LauncherSettings(
     val homePlaceJson: String = "",
     val workPlaceJson: String = "",
     val favoritePlacesJson: String = "",
+    val customVideoBookmarksJson: String = "",
 )
 
 class LauncherPreferences(private val context: Context) {
@@ -100,6 +101,7 @@ class LauncherPreferences(private val context: Context) {
         val HOME_PLACE_JSON = stringPreferencesKey("home_place_json")
         val WORK_PLACE_JSON = stringPreferencesKey("work_place_json")
         val FAVORITE_PLACES_JSON = stringPreferencesKey("favorite_places_json")
+        val CUSTOM_VIDEO_BOOKMARKS_JSON = stringPreferencesKey("custom_video_bookmarks_json")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
@@ -144,6 +146,7 @@ class LauncherPreferences(private val context: Context) {
             homePlaceJson = prefs[Keys.HOME_PLACE_JSON].orEmpty(),
             workPlaceJson = prefs[Keys.WORK_PLACE_JSON].orEmpty(),
             favoritePlacesJson = prefs[Keys.FAVORITE_PLACES_JSON].orEmpty(),
+            customVideoBookmarksJson = prefs[Keys.CUSTOM_VIDEO_BOOKMARKS_JSON].orEmpty(),
         )
     }
 
@@ -273,6 +276,10 @@ class LauncherPreferences(private val context: Context) {
 
     suspend fun setFavoritePlacesJson(json: String) {
         context.carLauncherDataStore.edit { it[Keys.FAVORITE_PLACES_JSON] = json }
+    }
+
+    suspend fun setCustomVideoBookmarksJson(json: String) {
+        context.carLauncherDataStore.edit { it[Keys.CUSTOM_VIDEO_BOOKMARKS_JSON] = json }
     }
 
     suspend fun setLastKnownLocation(lat: Double, lon: Double) {
