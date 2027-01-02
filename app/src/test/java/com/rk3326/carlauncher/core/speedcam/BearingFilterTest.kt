@@ -134,4 +134,56 @@ class BearingFilterTest {
         assertNotNull(afterCooldown)
         assertTrue(afterCooldown!!.shouldSpeakWarning)
     }
+
+    @Test
+    fun stationaryCarOrMissingHeadingNeverTriggersAlert() {
+        val cam = Speedcam(1, 55.7520, 37.6100, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+        val index = SpeedcamSpatialIndex(listOf(cam))
+        val engine = SpeedcamAlertEngine(alertRadiusMeters = 1000.0, minMovingSpeedKmh = 5)
+
+        // GeoMath must reject NaN heading
+        assertFalse(GeoMath.matchesCameraDirection(Double.NaN, cam))
+        assertFalse(GeoMath.isCameraAhead(55.7500, 37.6100, Double.NaN, cam))
+
+        // Stationary (0 km/h) -> no alert
+        assertNull(engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 0, overspeedThresholdKmh = 20, nowMs = 1_000L))
+        // Below moving threshold (4 km/h) -> no alert
+        assertNull(engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 4, overspeedThresholdKmh = 20, nowMs = 2_000L))
+        // Moving fast without heading (NaN) -> no alert
+        assertNull(engine.evaluate(index, 55.7500, 37.6100, Double.NaN, speedKmh = 60, overspeedThresholdKmh = 20, nowMs = 3_000L))
+        // Moving >= 5 km/h with valid heading -> alerts properly
+        assertNotNull(engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 5, overspeedThresholdKmh = 20, nowMs = 4_000L))
+    }
+
+    @Test
+    fun spatialIndexQueryBoundsReturnsNearestInViewport() {
+        val near = Speedcam(1, 51.770, 55.100, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+        val mid = Speedcam(2, 51.790, 55.110, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+        val farInside = Speedcam(3, 51.830, 55.150, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+        val nonCam = Speedcam(4, 51.771, 55.101, SpeedcamType.TOWN_ENTRY, 60, DirectionType.ALL, 0)
+        val outside = Speedcam(5, 55.750, 37.610, SpeedcamType.STATIC_CAMERA, 60, DirectionType.ALL, 0)
+        val index = SpeedcamSpatialIndex(listOf(near, mid, farInside, nonCam, outside))
+
+        val allInBox = index.queryBounds(
+            southLat = 51.70,
+            westLon = 55.02,
+            northLat = 51.85,
+            eastLon = 55.18,
+            centerLat = 51.768,
+            centerLon = 55.097,
+            maxCount = 10,
+        )
+        assertEquals(listOf(1L, 2L, 3L), allInBox.map { it.id }.sorted())
+
+        val capped = index.queryBounds(
+            southLat = 51.70,
+            westLon = 55.02,
+            northLat = 51.85,
+            eastLon = 55.18,
+            centerLat = 51.768,
+            centerLon = 55.097,
+            maxCount = 2,
+        )
+        assertEquals(listOf(1L, 2L), capped.map { it.id })
+    }
 }

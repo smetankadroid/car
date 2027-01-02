@@ -50,14 +50,14 @@ object GeoMath {
      * - `DIRTYPE = 1` (`ONE_DIRECTION`): matches when car heading is within `±toleranceDeg` of `directionDeg`.
      * - `DIRTYPE = 2` (`BOTH_DIRECTIONS`): matches `directionDeg` or `(directionDeg + 180) % 360` within `±toleranceDeg`.
      *
-     * Note on iGO convention: if `carBearingDeg` is NaN (stationary/no course), we fall back to matching all cameras.
+     * If `carBearingDeg` is NaN (stationary/no course), we return `false` to prevent phantom alerts.
      */
     fun matchesCameraDirection(
         carBearingDeg: Double,
         camera: Speedcam,
         toleranceDeg: Double = 40.0,
     ): Boolean {
-        if (!carBearingDeg.isFinite()) return true
+        if (!carBearingDeg.isFinite()) return false
         return when (camera.dirType) {
             DirectionType.ALL -> true
             DirectionType.ONE_DIRECTION ->
@@ -73,6 +73,7 @@ object GeoMath {
 
     /**
      * Returns true if the camera lies inside the forward cone relative to the car's heading.
+     * If `carBearingDeg` is NaN (stationary/no course), returns `false`.
      */
     fun isCameraAhead(
         carLat: Double,
@@ -81,7 +82,7 @@ object GeoMath {
         camera: Speedcam,
         coneDeg: Double = 55.0,
     ): Boolean {
-        if (!carBearingDeg.isFinite()) return true
+        if (!carBearingDeg.isFinite()) return false
         val bearingToCam = bearingDegrees(carLat, carLon, camera.latitude, camera.longitude)
         return angularDifference(carBearingDeg, bearingToCam) <= coneDeg
     }

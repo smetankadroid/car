@@ -1,12 +1,15 @@
 package com.rk3326.carlauncher.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +22,7 @@ import com.rk3326.carlauncher.core.audio.PlaybackState
 import com.rk3326.carlauncher.core.lyrics.LrcDocument
 import com.rk3326.carlauncher.core.map.CarLocation
 import com.rk3326.carlauncher.core.map.GpsLocationTracker
+import com.rk3326.carlauncher.core.map.MapViewportBounds
 import com.rk3326.carlauncher.core.map.OfflineRegionInfo
 import com.rk3326.carlauncher.core.map.OfflineRegionPreset
 import com.rk3326.carlauncher.core.navigation.ActiveNavigationState
@@ -64,11 +68,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +134,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeMediaSource = MutableStateFlow(MediaSourceMode.YANDEX)
     val activeMediaSource: StateFlow<MediaSourceMode> = _activeMediaSource.asStateFlow()
+
+    val isActiveSourcePlaying: StateFlow<Boolean> = combine(
+        _activeMediaSource,
+        audioController.playbackState,
+        container.fmRadioController.state,
+    ) { source, pb, fm ->
+        if (source == MediaSourceMode.FM_RADIO) !fm.isMuted && fm.isActive else pb.isPlaying
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _mapViewport = MutableStateFlow<MapViewportBounds?>(null)
 
     private val _customRadioMapping = MutableStateFlow(CustomRadioMapping())
     val customRadioMapping: StateFlow<CustomRadioMapping> = _customRadioMapping.asStateFlow()
@@ -271,6 +288,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var weatherJob: Job? = null
     private var lastAppliedToken: String? = null
     private var lastAppliedTomTomKey: String? = null
+    private var userManuallyPausedOrSwitched: Boolean = false
+    private var yandexConnectJob: Job? = null
+    private var pendingAutoConnectToken: String? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
         container.clockTicker.register()
@@ -282,6 +303,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeSettings()
         observeSolarDayNight()
         observeLocationAndSpeedcams()
+        observeViewportSpeedcams()
         observeAutoDetectStockRadio()
 
         // Start immediately with Demo Mode so karaoke & dynamic theme are ready before any network call
@@ -331,10 +353,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             lastAppliedToken = initial.yandexToken
             if (initial.yandexToken.isNotBlank()) {
-                val result = container.musicRepository.applyToken(initial.yandexToken)
-                if (result is AuthState.Authenticated) {
-                    loadMyWaveAndPlay(autoPlay = false)
-                }
+                connectYandexAndAutoStart(
+                    token = initial.yandexToken,
+                    autoPlay = initial.autoPlayMusicOnStart,
+                )
             }
 
             container.preferences.settingsFlow.collectLatest { updated ->
@@ -374,50 +396,203 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (updated.yandexToken != lastAppliedToken) {
                     lastAppliedToken = updated.yandexToken
                     if (updated.yandexToken.isBlank()) {
+                        cancelPendingYandexReconnect()
                         container.musicRepository.logout()
                         _queue.value = DemoMusicCatalog.tracks
                         loadTrackAtIndex(0, autoPlay = false)
                     } else {
-                        val auth = container.musicRepository.applyToken(updated.yandexToken)
-                        if (auth is AuthState.Authenticated) {
-                            showToast("Вход выполнен: ${auth.displayName}")
-                            loadMyWaveAndPlay(autoPlay = true)
-                        } else if (auth is AuthState.Error) {
-                            showToast("Ошибка входа: ${auth.message}")
-                        }
+                        userManuallyPausedOrSwitched = false
+                        connectYandexAndAutoStart(
+                            token = updated.yandexToken,
+                            autoPlay = true,
+                        )
                     }
                 }
             }
+        }
+    }
+
+    private fun connectYandexAndAutoStart(token: String, autoPlay: Boolean) {
+        if (token.isBlank()) return
+        yandexConnectJob?.cancel()
+        yandexConnectJob = viewModelScope.launch {
+            val retryDelays = listOf(0L, 3_000L, 6_000L, 12_000L)
+            for (delayMs in retryDelays) {
+                if (delayMs > 0L) delay(delayMs)
+                if (!isActive || lastAppliedToken != token) return@launch
+                if (authState.value is AuthState.Authenticated) {
+                    cancelPendingYandexReconnect()
+                    return@launch
+                }
+
+                val auth = container.musicRepository.applyToken(token)
+                if (auth is AuthState.Authenticated) {
+                    pendingAutoConnectToken = null
+                    unregisterNetworkCallback()
+                    launch { refreshLikedTracks() }
+                    launch { refreshPlaylists() }
+                    val shouldPlay = autoPlay &&
+                        !userManuallyPausedOrSwitched &&
+                        _activeMediaSource.value == MediaSourceMode.YANDEX
+                    loadMyWaveAndPlay(autoPlay = shouldPlay)
+                    return@launch
+                } else if (auth is AuthState.Error) {
+                    val lower = auth.message.lowercase(Locale.ROOT)
+                    val isAuthError = lower.contains("401") ||
+                        lower.contains("токен") ||
+                        lower.contains("авториз") ||
+                        lower.contains("unauthorized")
+                    if (isAuthError) {
+                        cancelPendingYandexReconnect()
+                        showToast("Ошибка входа: ${auth.message}")
+                        return@launch
+                    }
+                    // Head unit may still be bringing up Wi-Fi/LTE on cold boot — keep pending & watch network
+                    pendingAutoConnectToken = token
+                    ensureNetworkCallbackRegistered()
+                }
+            }
+        }
+    }
+
+    private fun ensureNetworkCallbackRegistered() {
+        if (networkCallback != null) return
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val token = pendingAutoConnectToken ?: return
+                if (token.isNotBlank() && authState.value !is AuthState.Authenticated) {
+                    connectYandexAndAutoStart(
+                        token = token,
+                        autoPlay = _settings.value.autoPlayMusicOnStart,
+                    )
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun cancelPendingYandexReconnect() {
+        pendingAutoConnectToken = null
+        yandexConnectJob?.cancel()
+        yandexConnectJob = null
+        unregisterNetworkCallback()
+    }
+
+    fun onMapViewportChanged(bounds: MapViewportBounds) {
+        val prev = _mapViewport.value
+        if (prev != null) {
+            val moved = GeoMath.distanceMeters(prev.centerLat, prev.centerLon, bounds.centerLat, bounds.centerLon)
+            if (moved < 80.0 && abs(bounds.zoom - prev.zoom) < 0.15) {
+                return
+            }
+        }
+        _mapViewport.value = bounds
+    }
+
+    private fun observeViewportSpeedcams() {
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(
+                _mapViewport,
+                gpsTracker.location,
+                container.speedcamRepository.index,
+            ) { vp, loc, index -> Triple(vp, loc, index) }
+                .collectLatest { (viewport, loc, index) ->
+                    val next = if (viewport != null) {
+                        if (viewport.zoom < 9.5) {
+                            emptyList()
+                        } else {
+                            val latPad = ((viewport.northLat - viewport.southLat).coerceAtLeast(0.01)) * 0.15
+                            val lonPad = ((viewport.eastLon - viewport.westLon).coerceAtLeast(0.01)) * 0.15
+                            index.queryBounds(
+                                southLat = viewport.southLat - latPad,
+                                westLon = viewport.westLon - lonPad,
+                                northLat = viewport.northLat + latPad,
+                                eastLon = viewport.eastLon + lonPad,
+                                centerLat = viewport.centerLat,
+                                centerLon = viewport.centerLon,
+                                maxCount = 250,
+                            )
+                        }
+                    } else {
+                        val cosLat = abs(cos(Math.toRadians(loc.latitude))).coerceAtLeast(0.05)
+                        index.queryNearby(loc.latitude, loc.longitude, 5000.0)
+                            .sortedBy { cam ->
+                                val dLat = cam.latitude - loc.latitude
+                                val dLon = (cam.longitude - loc.longitude) * cosLat
+                                dLat * dLat + dLon * dLon
+                            }
+                            .take(150)
+                    }
+
+                    val currentIds = _nearbyCameras.value.map { it.id }
+                    val nextIds = next.map { it.id }
+                    if (currentIds != nextIds) {
+                        _nearbyCameras.value = next
+                    }
+                }
         }
     }
 
     private fun observeSolarDayNight() {
         viewModelScope.launch(Dispatchers.Default) {
-            combine(_settings, clockState, carLocation) { st, _, loc ->
-                Triple(st, loc.latitude, loc.longitude)
-            }.collectLatest { (st, lat, lon) ->
-                val solar = SolarCalculator.calculate(lat, lon, System.currentTimeMillis())
-                _solarTimes.value = solar
-                _effectiveMapStyle.value = computeEffectiveMapStyle(st, solar)
+            combine(_settings, clockState, carLocation) { st, clock, loc ->
+                SolarObserverKey(
+                    mode = st.dayNightMode,
+                    dayStyle = st.dayMapStyle,
+                    nightStyle = st.nightMapStyle,
+                    autoBrightness = st.autoBrightnessSolar,
+                    timeText = clock.timeText,
+                    latBucket = (loc.latitude * 10.0).toInt(),
+                    lonBucket = (loc.longitude * 10.0).toInt(),
+                )
+            }
+                .distinctUntilChanged()
+                .collectLatest { key ->
+                    val st = _settings.value
+                    val loc = carLocation.value
+                    val solar = SolarCalculator.calculate(loc.latitude, loc.longitude, System.currentTimeMillis())
+                    _solarTimes.value = solar
+                    _effectiveMapStyle.value = computeEffectiveMapStyle(st, solar)
 
-                val prevDay = lastSolarIsDaytime
-                lastSolarIsDaytime = solar.isDaytime
-                if (prevDay != null && prevDay != solar.isDaytime &&
-                    st.autoBrightnessSolar && st.dayNightMode == DayNightMode.AUTO_SOLAR
-                ) {
-                    val targetBrightness = if (solar.isDaytime) 0.90f else 0.30f
-                    container.brightnessController.setState(
-                        level = targetBrightness,
-                        mcuDimEnabled = st.mcuSoftwareDimEnabled,
-                        window = null,
-                    )
-                    launch(Dispatchers.IO) {
-                        container.preferences.setBrightnessLevel(targetBrightness)
+                    val prevDay = lastSolarIsDaytime
+                    lastSolarIsDaytime = solar.isDaytime
+                    if (prevDay != null && prevDay != solar.isDaytime &&
+                        key.autoBrightness && key.mode == DayNightMode.AUTO_SOLAR
+                    ) {
+                        val targetBrightness = if (solar.isDaytime) 0.90f else 0.30f
+                        container.brightnessController.setState(
+                            level = targetBrightness,
+                            mcuDimEnabled = st.mcuSoftwareDimEnabled,
+                            window = null,
+                        )
+                        launch(Dispatchers.IO) {
+                            container.preferences.setBrightnessLevel(targetBrightness)
+                        }
                     }
                 }
-            }
         }
     }
+
+    private data class SolarObserverKey(
+        val mode: DayNightMode,
+        val dayStyle: MapStylePref,
+        val nightStyle: MapStylePref,
+        val autoBrightness: Boolean,
+        val timeText: String,
+        val latBucket: Int,
+        val lonBucket: Int,
+    )
 
     private fun observeAutoDetectStockRadio() {
         viewModelScope.launch(Dispatchers.Default) {
@@ -544,9 +719,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     if (testAlertJob?.isActive == true) return@collectLatest
-
-                    val nearby = index.queryNearby(loc.latitude, loc.longitude, 2000.0)
-                    _nearbyCameras.value = nearby.take(25)
 
                     val nowMs = System.currentTimeMillis()
                     val alert = container.speedcamAlertEngine.evaluate(
@@ -1115,8 +1287,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_activeMediaSource.value == mode) return
         _activeMediaSource.value = mode
         if (mode == MediaSourceMode.FM_RADIO) {
+            userManuallyPausedOrSwitched = true
             audioController.pause()
         } else {
+            userManuallyPausedOrSwitched = false
             container.fmRadioController.muteOrPause()
             audioController.play()
         }
@@ -1126,6 +1300,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
             container.fmRadioController.togglePlayPause()
         } else {
+            val wasPlaying = audioController.playbackState.value.isPlaying
+            userManuallyPausedOrSwitched = wasPlaying
             audioController.togglePlayPause()
         }
     }
@@ -1136,6 +1312,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 container.fmRadioController.togglePlayPause()
             }
         } else {
+            userManuallyPausedOrSwitched = false
             audioController.play()
         }
     }
@@ -1144,6 +1321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
             container.fmRadioController.muteOrPause()
         } else {
+            userManuallyPausedOrSwitched = true
             audioController.pause()
         }
     }
@@ -1639,6 +1817,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { container.preferences.setAutoBrightnessSolar(enabled) }
     }
 
+    fun setAutoPlayMusicOnStart(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAutoPlayMusicOnStart(enabled) }
+    }
+
     fun setStockRadioPackage(packageName: String) {
         container.fmRadioController.setStockRadioPackage(packageName)
         viewModelScope.launch {
@@ -1739,6 +1921,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        cancelPendingYandexReconnect()
         container.clockTicker.unregister()
         container.volumeController.unregister()
         container.fmRadioController.unregister()

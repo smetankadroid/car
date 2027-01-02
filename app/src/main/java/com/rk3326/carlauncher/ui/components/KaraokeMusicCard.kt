@@ -45,10 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,8 +65,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.rk3326.carlauncher.core.audio.PlaybackState
 import com.rk3326.carlauncher.core.lyrics.LrcDocument
@@ -76,19 +78,19 @@ import com.rk3326.carlauncher.core.radio.MediaSourceMode
 import com.rk3326.carlauncher.core.yandex.Track
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
 /**
- * Right main card with source switcher (`Яндекс` | `FM-радио`):
- * - Yandex Karaoke mode: compact header + top-anchored synced LRC.
- * - Yandex Cover showcase mode: untouched hero artwork + crisp labeled controls.
- * - FM Radio mode: large tabular frequency, RDS station name, lightweight static FM dial Canvas, and MCU controls.
+ * Right main card supporting Yandex Music (karaoke / cover) and stock FM radio
+ * with a compact inline source switch button (no full-width tab strip eating vertical space).
+ * Collects [playbackStateFlow] only inside tiny isolated leaf composables to avoid RK3326 jank.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KaraokeMusicCard(
     track: Track?,
-    playbackState: PlaybackState,
+    playbackStateFlow: StateFlow<PlaybackState>,
     lyricsDoc: LrcDocument,
     isLyricsLoading: Boolean,
     karaokeEnabled: Boolean,
@@ -116,7 +118,7 @@ fun KaraokeMusicCard(
         val vPad = if (compact) 8.dp else 12.dp
         val actionBtnSize = if (compact) 34.dp else 38.dp
         val actionIconSize = if (compact) 18.dp else 20.dp
-        val seekHeight = if (compact) 32.dp else 40.dp
+        val seekHeight = if (compact) 30.dp else 38.dp
         val timerSize = if (compact) 12.sp else 14.sp
         val strokeDp = if (compact) 4.5.dp else 5.5.dp
 
@@ -145,18 +147,11 @@ fun KaraokeMusicCard(
                 .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(cardCorner))
                 .padding(horizontal = hPad, vertical = vPad),
         ) {
-            // Compact segmented source switcher: Яндекс | FM-радио
-            SourceSwitcherBar(
-                activeSource = activeSource,
-                compact = compact,
-                onSelectSource = onSelectSource,
-            )
-            Spacer(modifier = Modifier.height(if (compact) 6.dp else 8.dp))
-
             if (activeSource == MediaSourceMode.FM_RADIO) {
                 FmRadioShowcaseView(
                     fmState = fmState,
                     compact = compact,
+                    onSwitchToYandex = { onSelectSource(MediaSourceMode.YANDEX) },
                     onPrev = onFmPrev,
                     onNext = onFmNext,
                     onOpenStockRadio = onOpenStockRadio,
@@ -184,6 +179,7 @@ fun KaraokeMusicCard(
                                 iconSize = actionIconSize,
                                 onOpenLibrary = onOpenLibrary,
                                 onToggleKaraoke = onToggleKaraoke,
+                                onSwitchToFm = { onSelectSource(MediaSourceMode.FM_RADIO) },
                             )
                             Spacer(modifier = Modifier.height(if (compact) 8.dp else 10.dp))
                             Box(
@@ -193,7 +189,7 @@ fun KaraokeMusicCard(
                             ) {
                                 SyncedLyricsView(
                                     lyricsDoc = lyricsDoc,
-                                    positionMs = playbackState.positionMs,
+                                    playbackStateFlow = playbackStateFlow,
                                     compact = compact,
                                     fadeColor = trackColors.musicCardBg,
                                     onLineTap = onSeek,
@@ -210,169 +206,114 @@ fun KaraokeMusicCard(
                             iconSize = actionIconSize,
                             onOpenLibrary = onOpenLibrary,
                             onToggleKaraoke = onToggleKaraoke,
+                            onSwitchToFm = { onSelectSource(MediaSourceMode.FM_RADIO) },
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
 
-                // Bottom wavy seek bar + clean timers
-                val durationMs = playbackState.durationMs.coerceAtLeast(1L)
-                val fraction = (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(seekHeight)
-                            .pointerInput(durationMs) {
-                                detectTapGestures { offset ->
-                                    val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    onSeek((ratio * durationMs).toLong())
-                                }
-                            }
-                            .pointerInput(durationMs) {
-                                detectHorizontalDragGestures { change, _ ->
-                                    change.consume()
-                                    val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    onSeek((ratio * durationMs).toLong())
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LinearWavyProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(14.dp),
-                            color = trackColors.accent,
-                            trackColor = Color(0x28FFFFFF),
-                            stroke = waveStroke,
-                            trackStroke = waveStroke,
-                            amplitude = { if (playbackState.isPlaying) 1f else 0f },
-                            waveSpeed = if (playbackState.isPlaying) {
-                                WavyProgressIndicatorDefaults.LinearDeterminateWavelength
-                            } else {
-                                0.dp
-                            },
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = formatTimeMs(playbackState.positionMs),
-                            color = CarColors.TextSecondary,
-                            fontSize = timerSize,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                        if (!playbackState.errorMessage.isNullOrBlank()) {
-                            Text(
-                                text = playbackState.errorMessage,
-                                color = CarColors.OverspeedRed,
-                                fontSize = if (compact) 11.sp else 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 8.dp),
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        Text(
-                            text = formatTimeMs(playbackState.durationMs),
-                            color = CarColors.TextSecondary,
-                            fontSize = timerSize,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                }
+                PlaybackProgressFooter(
+                    playbackStateFlow = playbackStateFlow,
+                    compact = compact,
+                    seekHeight = seekHeight,
+                    timerSize = timerSize,
+                    waveStroke = waveStroke,
+                    onSeek = onSeek,
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SourceSwitcherBar(
-    activeSource: MediaSourceMode,
+private fun PlaybackProgressFooter(
+    playbackStateFlow: StateFlow<PlaybackState>,
     compact: Boolean,
-    onSelectSource: (MediaSourceMode) -> Unit,
+    seekHeight: Dp,
+    timerSize: TextUnit,
+    waveStroke: Stroke,
+    onSeek: (Long) -> Unit,
 ) {
     val trackColors = LocalTrackColors.current
-    val pillH = if (compact) 28.dp else 32.dp
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(pillH)
-            .clip(RoundedCornerShape(pillH / 2))
-            .background(Color(0x16FFFFFF))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        SourceTabPill(
-            icon = Icons.Rounded.MusicNote,
-            label = "Яндекс",
-            selected = activeSource == MediaSourceMode.YANDEX,
-            accent = trackColors.accent,
-            onAccent = trackColors.onAccent,
-            compact = compact,
-            onClick = { onSelectSource(MediaSourceMode.YANDEX) },
-            modifier = Modifier.weight(1f),
-        )
-        SourceTabPill(
-            icon = Icons.Rounded.Radio,
-            label = "FM-радио",
-            selected = activeSource == MediaSourceMode.FM_RADIO,
-            accent = trackColors.accent,
-            onAccent = trackColors.onAccent,
-            compact = compact,
-            onClick = { onSelectSource(MediaSourceMode.FM_RADIO) },
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
+    val playbackState by playbackStateFlow.collectAsStateWithLifecycle()
+    val durationMs = playbackState.durationMs.coerceAtLeast(1L)
+    val fraction = (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
-@Composable
-private fun SourceTabPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    selected: Boolean,
-    accent: Color,
-    onAccent: Color,
-    compact: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) accent else Color.Transparent)
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (selected) onAccent else CarColors.TextSecondary,
-            modifier = Modifier.size(if (compact) 13.dp else 15.dp),
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            color = if (selected) onAccent else CarColors.TextSecondary,
-            fontSize = if (compact) 11.sp else 12.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(seekHeight)
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset ->
+                        val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onSeek((ratio * durationMs).toLong())
+                    }
+                }
+                .pointerInput(durationMs) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onSeek((ratio * durationMs).toLong())
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            LinearWavyProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp),
+                color = trackColors.accent,
+                trackColor = Color(0x28FFFFFF),
+                stroke = waveStroke,
+                trackStroke = waveStroke,
+                amplitude = { if (playbackState.isPlaying) 1f else 0f },
+                waveSpeed = if (playbackState.isPlaying) {
+                    WavyProgressIndicatorDefaults.LinearDeterminateWavelength
+                } else {
+                    0.dp
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = formatTimeMs(playbackState.positionMs),
+                color = CarColors.TextSecondary,
+                fontSize = timerSize,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            if (!playbackState.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = playbackState.errorMessage.orEmpty(),
+                    color = CarColors.OverspeedRed,
+                    fontSize = if (compact) 11.sp else 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Text(
+                text = formatTimeMs(playbackState.durationMs),
+                color = CarColors.TextSecondary,
+                fontSize = timerSize,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
     }
 }
 
@@ -380,6 +321,7 @@ private fun SourceTabPill(
 private fun FmRadioShowcaseView(
     fmState: FmRadioState,
     compact: Boolean,
+    onSwitchToYandex: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onOpenStockRadio: () -> Unit,
@@ -393,11 +335,41 @@ private fun FmRadioShowcaseView(
     } ?: 0.5f
 
     Column(
-        modifier = modifier.padding(vertical = if (compact) 4.dp else 8.dp),
+        modifier = modifier.padding(vertical = if (compact) 2.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Spacer(modifier = Modifier.height(2.dp))
+        // Compact inline header: FM-радио label + 1-tap return pill to Yandex Music
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Radio,
+                    contentDescription = null,
+                    tint = trackColors.accent,
+                    modifier = Modifier.size(if (compact) 16.dp else 18.dp),
+                )
+                Text(
+                    text = "FM-радио",
+                    color = CarColors.TextPrimary,
+                    fontSize = if (compact) 14.sp else 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            LabeledMusicChip(
+                icon = Icons.Rounded.MusicNote,
+                label = "Яндекс",
+                active = true,
+                compact = compact,
+                onClick = onSwitchToYandex,
+            )
+        }
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -405,7 +377,7 @@ private fun FmRadioShowcaseView(
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (compact) 48.dp else 64.dp)
+                    .size(if (compact) 52.dp else 68.dp)
                     .clip(CircleShape)
                     .background(trackColors.accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
@@ -414,7 +386,7 @@ private fun FmRadioShowcaseView(
                     imageVector = Icons.Rounded.Radio,
                     contentDescription = null,
                     tint = trackColors.accent,
-                    modifier = Modifier.size(if (compact) 26.dp else 34.dp),
+                    modifier = Modifier.size(if (compact) 28.dp else 36.dp),
                 )
             }
             Text(
@@ -569,9 +541,10 @@ private fun KaraokeCompactHeader(
     iconSize: Dp,
     onOpenLibrary: () -> Unit,
     onToggleKaraoke: () -> Unit,
+    onSwitchToFm: () -> Unit,
 ) {
     val trackColors = LocalTrackColors.current
-    val coverSize = if (compact) 44.dp else 56.dp
+    val coverSize = if (compact) 42.dp else 52.dp
     val titleSize = if (compact) 16.sp else 20.sp
     val artistSize = if (compact) 13.sp else 15.sp
 
@@ -581,7 +554,7 @@ private fun KaraokeCompactHeader(
             .clip(RoundedCornerShape(if (compact) 16.dp else 20.dp))
             .background(Color(0x18FFFFFF))
             .clickable(onClick = onOpenLibrary)
-            .padding(if (compact) 7.dp else 9.dp),
+            .padding(if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TrackCoverArt(
@@ -590,7 +563,7 @@ private fun KaraokeCompactHeader(
                 .size(coverSize)
                 .clip(RoundedCornerShape(if (compact) 12.dp else 14.dp)),
         )
-        Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
+        Spacer(modifier = Modifier.width(if (compact) 9.dp else 11.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track?.title ?: "Нет трека",
@@ -625,7 +598,7 @@ private fun KaraokeCompactHeader(
                 }
             }
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         LabeledMusicChip(
             icon = Icons.Rounded.Album,
             label = "Обложка",
@@ -633,11 +606,17 @@ private fun KaraokeCompactHeader(
             compact = compact,
             onClick = onToggleKaraoke,
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         CircularLibraryButton(
             btnSize = btnSize,
             iconSize = iconSize,
             onClick = onOpenLibrary,
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        FmSwitchButton(
+            btnSize = btnSize,
+            iconSize = iconSize,
+            onClick = onSwitchToFm,
         )
     }
 }
@@ -652,6 +631,7 @@ private fun CoverShowcaseView(
     iconSize: Dp,
     onOpenLibrary: () -> Unit,
     onToggleKaraoke: () -> Unit,
+    onSwitchToFm: () -> Unit,
 ) {
     val trackColors = LocalTrackColors.current
     val coverCorner = if (compact) 20.dp else 24.dp
@@ -727,7 +707,7 @@ private fun CoverShowcaseView(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             if (hasLyrics) {
                 LabeledMusicChip(
                     icon = Icons.Rounded.Lyrics,
@@ -736,11 +716,17 @@ private fun CoverShowcaseView(
                     compact = compact,
                     onClick = onToggleKaraoke,
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 CircularLibraryButton(
                     btnSize = btnSize,
                     iconSize = iconSize,
                     onClick = onOpenLibrary,
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                FmSwitchButton(
+                    btnSize = btnSize,
+                    iconSize = iconSize,
+                    onClick = onSwitchToFm,
                 )
             } else {
                 LabeledMusicChip(
@@ -749,6 +735,14 @@ private fun CoverShowcaseView(
                     active = false,
                     compact = compact,
                     onClick = onOpenLibrary,
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                LabeledMusicChip(
+                    icon = Icons.Rounded.Radio,
+                    label = "FM",
+                    active = false,
+                    compact = compact,
+                    onClick = onSwitchToFm,
                 )
             }
         }
@@ -778,7 +772,7 @@ private fun LabeledMusicChip(
                 RoundedCornerShape(height / 2),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = if (compact) 10.dp else 12.dp),
+            .padding(horizontal = if (compact) 9.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -823,21 +817,54 @@ private fun CircularLibraryButton(
 }
 
 @Composable
+private fun FmSwitchButton(
+    btnSize: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    Box(
+        modifier = Modifier
+            .size(btnSize)
+            .clip(CircleShape)
+            .background(trackColors.accent.copy(alpha = 0.14f))
+            .border(1.dp, trackColors.accent.copy(alpha = 0.35f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Radio,
+            contentDescription = "FM-радио",
+            tint = trackColors.accent,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
 private fun SyncedLyricsView(
     lyricsDoc: LrcDocument,
-    positionMs: Long,
+    playbackStateFlow: StateFlow<PlaybackState>,
     compact: Boolean,
     fadeColor: Color,
     onLineTap: (Long) -> Unit,
 ) {
     val trackColors = LocalTrackColors.current
     val listState = rememberLazyListState()
-    val livePositionMs by rememberUpdatedState(positionMs)
+    var activeIndex by remember(lyricsDoc) { mutableIntStateOf(-1) }
 
-    val activeIndex by remember(lyricsDoc) {
-        derivedStateOf {
-            if (!lyricsDoc.isSynced) -1
-            else LrcParser.findActiveLineIndex(lyricsDoc.lines, livePositionMs)
+    // Collect playback positions off the composition tree so LazyColumn only recomposes
+    // when the active lyric line actually changes (~once every 3–5s, not 4–10×/sec!).
+    LaunchedEffect(lyricsDoc, playbackStateFlow) {
+        if (!lyricsDoc.isSynced) {
+            activeIndex = -1
+            return@LaunchedEffect
+        }
+        playbackStateFlow.collect { state ->
+            val nextIdx = LrcParser.findActiveLineIndex(lyricsDoc.lines, state.positionMs)
+            if (nextIdx != activeIndex) {
+                activeIndex = nextIdx
+            }
         }
     }
 

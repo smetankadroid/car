@@ -66,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -73,6 +75,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +90,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rk3326.carlauncher.core.map.CameraFollowMode
 import com.rk3326.carlauncher.core.map.CarLocation
 import com.rk3326.carlauncher.core.map.MapLibreMapController
+import com.rk3326.carlauncher.core.map.MapViewportBounds
 import com.rk3326.carlauncher.core.navigation.ActiveNavigationState
 import com.rk3326.carlauncher.core.navigation.LaneDirection
 import com.rk3326.carlauncher.core.navigation.LaneGuidanceItem
@@ -140,6 +145,7 @@ fun MapCard(
     favoritePlaces: List<SavedPlace>,
     onRequestLocationPermission: () -> Unit,
     onMapTap: (Double, Double) -> Unit,
+    onViewportChanged: (MapViewportBounds) -> Unit,
     onSelectPreviewRoute: (Int) -> Unit,
     onConfirmStartNavigation: () -> Unit,
     onDismissRoutePreview: () -> Unit,
@@ -175,6 +181,7 @@ fun MapCard(
             onMapTap = onMapTap,
             onMapLongPress = onMapTap,
             onPreviewRouteTapped = onSelectPreviewRoute,
+            onViewportChanged = onViewportChanged,
         )
     }
 
@@ -355,6 +362,7 @@ fun MapCard(
                 verticalAlignment = Alignment.Top,
             ) {
                 Row(
+                    modifier = Modifier.consumeMapTouches(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -451,7 +459,10 @@ fun MapCard(
                     .padding(start = hudPad, end = ctrlEndReserve, bottom = hudPad),
             ) {
                 val chipH = if (compact) 36.dp else 40.dp
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(
+                    modifier = Modifier.consumeMapTouches(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
                     if (!currentStreetName.isNullOrBlank()) {
                         Row(
                             modifier = Modifier
@@ -686,6 +697,7 @@ private fun ManeuverHeaderCard(
             .clip(RoundedCornerShape(if (compact) 16.dp else 18.dp))
             .background(Color(0xF50B1626))
             .border(1.dp, trackColors.accent.copy(alpha = 0.48f), RoundedCornerShape(if (compact) 16.dp else 18.dp))
+            .consumeMapTouches()
             .padding(
                 horizontal = if (compact) 10.dp else 12.dp,
                 vertical = if (compact) 7.dp else 8.dp,
@@ -757,6 +769,7 @@ private fun LaneGuidanceStrip(
             .clip(RoundedCornerShape(11.dp))
             .background(Color(0xE80A1220))
             .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(11.dp))
+            .consumeMapTouches()
             .padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -976,6 +989,7 @@ private fun RoutePreviewCard(
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF20D1320))
             .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(18.dp))
+            .consumeMapTouches()
             .padding(horizontal = 11.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1291,9 +1305,9 @@ private fun ActiveTripBar(
 ) {
     val trackColors = LocalTrackColors.current
     val etaMin = (nav.remainingDurationSeconds / 60).coerceAtLeast(1)
+    val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val etaClock = remember(nav.remainingDurationSeconds) {
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-        fmt.format(Date(System.currentTimeMillis() + nav.remainingDurationSeconds * 1000L))
+        clockFmt.format(Date(System.currentTimeMillis() + nav.remainingDurationSeconds * 1000L))
     }
     val actionSize = if (compact) 34.dp else 38.dp
 
@@ -1303,6 +1317,7 @@ private fun ActiveTripBar(
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF50C1422))
             .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp))
+            .consumeMapTouches()
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1471,6 +1486,7 @@ private fun SpeedcamAlertBanner(
             .clip(RoundedCornerShape(if (compact) 18.dp else 20.dp))
             .background(bgColor)
             .border(1.5.dp, borderColor, RoundedCornerShape(if (compact) 18.dp else 20.dp))
+            .consumeMapTouches()
             .padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1553,46 +1569,65 @@ private fun SurfaceCornerMask(
     cornerRadiusDp: Float,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
-        val r = cornerRadiusDp * density
-        val w = size.width
-        val h = size.height
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val r = cornerRadiusDp * density
+            val w = size.width
+            val h = size.height
 
-        val tl = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(r, 0f)
-            quadraticTo(0f, 0f, 0f, r)
-            close()
-        }
-        val tr = Path().apply {
-            moveTo(w, 0f)
-            lineTo(w - r, 0f)
-            quadraticTo(w, 0f, w, r)
-            close()
-        }
-        val bl = Path().apply {
-            moveTo(0f, h)
-            lineTo(r, h)
-            quadraticTo(0f, h, 0f, h - r)
-            close()
-        }
-        val br = Path().apply {
-            moveTo(w, h)
-            lineTo(w - r, h)
-            quadraticTo(w, h, w, h - r)
-            close()
-        }
+            val tl = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(r, 0f)
+                quadraticTo(0f, 0f, 0f, r)
+                close()
+            }
+            val tr = Path().apply {
+                moveTo(w, 0f)
+                lineTo(w - r, 0f)
+                quadraticTo(w, 0f, w, r)
+                close()
+            }
+            val bl = Path().apply {
+                moveTo(0f, h)
+                lineTo(r, h)
+                quadraticTo(0f, h, 0f, h - r)
+                close()
+            }
+            val br = Path().apply {
+                moveTo(w, h)
+                lineTo(w - r, h)
+                quadraticTo(w, h, w, h - r)
+                close()
+            }
+            val stroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+            val cornerRadius = CornerRadius(r, r)
 
-        drawPath(tl, maskColor)
-        drawPath(tr, maskColor)
-        drawPath(bl, maskColor)
-        drawPath(br, maskColor)
+            onDrawBehind {
+                drawPath(tl, maskColor)
+                drawPath(tr, maskColor)
+                drawPath(bl, maskColor)
+                drawPath(br, maskColor)
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = cornerRadius,
+                    style = stroke,
+                )
+            }
+        },
+    )
+}
 
-        val stroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-        drawRoundRect(
-            color = borderColor,
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-            style = stroke,
-        )
+/**
+ * Prevents taps/drags inside empty gaps of overlay cards from bleeding through to MapLibre's SurfaceView.
+ * Runs on [PointerEventPass.Main] so child buttons and horizontal scrollables continue working normally.
+ */
+private fun Modifier.consumeMapTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            event.changes.forEach { change ->
+                if (!change.isConsumed) change.consume()
+            }
+        }
     }
 }

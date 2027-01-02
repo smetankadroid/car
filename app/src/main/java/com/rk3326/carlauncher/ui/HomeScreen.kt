@@ -73,12 +73,12 @@ fun HomeScreen(
     val mcuDimEnabled by viewModel.mcuDimEnabled.collectAsStateWithLifecycle()
 
     val activeMediaSource by viewModel.activeMediaSource.collectAsStateWithLifecycle()
+    val activeIsPlaying by viewModel.isActiveSourcePlaying.collectAsStateWithLifecycle()
     val fmRadioState by viewModel.fmRadioState.collectAsStateWithLifecycle()
     val capturedRadioBroadcasts by viewModel.capturedRadioBroadcasts.collectAsStateWithLifecycle()
     val customRadioMapping by viewModel.customRadioMapping.collectAsStateWithLifecycle()
 
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
-    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
     val lyricsDoc by viewModel.lyricsDoc.collectAsStateWithLifecycle()
     val isLyricsLoading by viewModel.isLyricsLoading.collectAsStateWithLifecycle()
@@ -142,7 +142,6 @@ fun HomeScreen(
 
     val showOnboarding = isSettingsLoaded && (!settings.onboardingCompleted || forceShowOnboarding)
     val isFmMode = activeMediaSource == MediaSourceMode.FM_RADIO
-    val activeIsPlaying = if (isFmMode) !fmRadioState.isMuted && fmRadioState.isActive else playbackState.isPlaying
 
     BackHandler(
         enabled = !showOnboarding && (
@@ -230,6 +229,7 @@ fun HomeScreen(
                 favoritePlaces = favoritePlaces,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
+                onViewportChanged = { bounds -> viewModel.onMapViewportChanged(bounds) },
                 onSelectPreviewRoute = { idx -> viewModel.selectPreviewRoute(idx) },
                 onConfirmStartNavigation = { viewModel.confirmStartNavigation() },
                 onDismissRoutePreview = { viewModel.dismissRoutePreview() },
@@ -270,7 +270,7 @@ fun HomeScreen(
 
             KaraokeMusicCard(
                 track = currentTrack,
-                playbackState = playbackState,
+                playbackStateFlow = viewModel.playbackState,
                 lyricsDoc = lyricsDoc,
                 isLyricsLoading = isLyricsLoading,
                 karaokeEnabled = settings.karaokeEnabled,
@@ -417,6 +417,7 @@ fun HomeScreen(
                 isDefaultHome = isDefaultHome,
                 onSaveToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
                 onLogoutYandex = { viewModel.setYandexToken("") },
+                onToggleAutoPlayMusic = { enabled -> viewModel.setAutoPlayMusicOnStart(enabled) },
                 onSaveAndVerifyTomTomKey = { key -> viewModel.saveAndVerifyTomTomKey(key) },
                 onClearTomTomKey = { viewModel.clearTomTomKey() },
                 onToggleTrafficLayer = { enabled -> viewModel.setTrafficLayerEnabled(enabled) },

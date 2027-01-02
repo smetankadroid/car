@@ -56,6 +56,54 @@ class SpeedcamSpatialIndex(
         return result
     }
 
+    /**
+     * Queries all real cameras inside the visible map viewport bounds, clamping span
+     * to keep cell iteration bounded on RK3326 and capping by nearest distance to center.
+     */
+    fun queryBounds(
+        southLat: Double,
+        westLon: Double,
+        northLat: Double,
+        eastLon: Double,
+        centerLat: Double,
+        centerLon: Double,
+        maxCount: Int = 250,
+    ): List<Speedcam> {
+        if (buckets.isEmpty() || maxCount <= 0) return emptyList()
+        if (northLat < southLat || eastLon < westLon) return emptyList()
+
+        val minLat = maxOf(southLat, centerLat - MAX_BOUND_LAT_HALF_SPAN).coerceIn(-85.0, 85.0)
+        val maxLat = minOf(northLat, centerLat + MAX_BOUND_LAT_HALF_SPAN).coerceIn(minLat, 85.0)
+        val minLon = maxOf(westLon, centerLon - MAX_BOUND_LON_HALF_SPAN).coerceIn(-180.0, 180.0)
+        val maxLon = minOf(eastLon, centerLon + MAX_BOUND_LON_HALF_SPAN).coerceIn(minLon, 180.0)
+
+        val latCellMin = latToCell(minLat)
+        val latCellMax = latToCell(maxLat)
+        val lonCellMin = lonToCell(minLon)
+        val lonCellMax = lonToCell(maxLon)
+
+        val result = ArrayList<Speedcam>(64)
+        for (cLat in latCellMin..latCellMax) {
+            for (cLon in lonCellMin..lonCellMax) {
+                val list = buckets[cellKey(cLat, cLon)] ?: continue
+                for (cam in list) {
+                    if (cam.type.isCamera && cam.latitude in minLat..maxLat && cam.longitude in minLon..maxLon) {
+                        result.add(cam)
+                    }
+                }
+            }
+        }
+        if (result.size <= maxCount) return result
+
+        val cosLat = abs(cos(Math.toRadians(centerLat))).coerceAtLeast(0.05)
+        result.sortBy { cam ->
+            val dLat = cam.latitude - centerLat
+            val dLon = (cam.longitude - centerLon) * cosLat
+            dLat * dLat + dLon * dLon
+        }
+        return result.subList(0, maxCount).toList()
+    }
+
     private fun latToCell(lat: Double): Int = floor(lat / cellDeg).toInt()
     private fun lonToCell(lon: Double): Int = floor(lon / cellDeg).toInt()
 
@@ -66,5 +114,7 @@ class SpeedcamSpatialIndex(
     companion object {
         const val DEFAULT_CELL_DEG = 0.02 // ~2.22 km latitude
         private const val METERS_PER_DEG_LAT = 111_320.0
+        private const val MAX_BOUND_LAT_HALF_SPAN = 1.5
+        private const val MAX_BOUND_LON_HALF_SPAN = 2.5
     }
 }

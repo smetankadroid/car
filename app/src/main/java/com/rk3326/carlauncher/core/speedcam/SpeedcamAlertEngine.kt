@@ -13,6 +13,7 @@ class SpeedcamAlertEngine(
     private val approachCooldownMs: Long = 30_000L,
     private val overspeedCooldownMs: Long = 4_000L,
     private val voiceCooldownMs: Long = 25_000L,
+    private val minMovingSpeedKmh: Int = 5,
 ) {
     private val lastApproachAlertMs = HashMap<Long, Long>()
     private val lastOverspeedAlertMs = HashMap<Long, Long>()
@@ -35,6 +36,7 @@ class SpeedcamAlertEngine(
         voiceMarginKmh: Int = 10,
     ): ActiveSpeedcamAlert? {
         if (index.size == 0) return null
+        if (speedKmh < minMovingSpeedKmh || !carBearingDeg.isFinite()) return null
 
         val nearby = index.queryNearby(carLat, carLon, alertRadiusMeters)
         if (nearby.isEmpty()) return null

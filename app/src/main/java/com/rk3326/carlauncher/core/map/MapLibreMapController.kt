@@ -62,6 +62,7 @@ class MapLibreMapController(
     private val onMapTap: (Double, Double) -> Unit = { _, _ -> },
     private val onMapLongPress: (Double, Double) -> Unit = { _, _ -> },
     private val onPreviewRouteTapped: (Int) -> Unit = {},
+    private val onViewportChanged: (MapViewportBounds) -> Unit = {},
 ) : MapController {
 
     private var map: MapLibreMap? = null
@@ -77,6 +78,7 @@ class MapLibreMapController(
 
     private var lastCarLocation: CarLocation? = null
     private var lastSpeedcams: List<Speedcam> = emptyList()
+    private var lastRenderedSpeedcamIds: List<Long> = emptyList()
     private var lastPrimaryRoute: List<RoutePoint>? = null
     private var lastAltRoutes: List<List<RoutePoint>> = emptyList()
     private var lastRouteDestination: RoutePoint? = null
@@ -179,7 +181,30 @@ class MapLibreMapController(
                 true
             }
 
+            libreMap.addOnCameraIdleListener {
+                emitCurrentViewport()
+            }
+
             applyStyle(currentStylePref)
+        }
+    }
+
+    private fun emitCurrentViewport() {
+        val libreMap = map ?: return
+        runCatching {
+            val bounds = libreMap.projection.visibleRegion.latLngBounds
+            val center = libreMap.cameraPosition.target ?: bounds.center
+            onViewportChanged(
+                MapViewportBounds(
+                    southLat = bounds.latitudeSouth,
+                    westLon = bounds.longitudeWest,
+                    northLat = bounds.latitudeNorth,
+                    eastLon = bounds.longitudeEast,
+                    centerLat = center.latitude,
+                    centerLon = center.longitude,
+                    zoom = libreMap.cameraPosition.zoom,
+                ),
+            )
         }
     }
 
@@ -261,6 +286,8 @@ class MapLibreMapController(
         val capped = cameras.take(MAX_RENDERED_CAMERAS)
         lastSpeedcams = capped
         if (!styleLoaded) return
+        val ids = capped.map { it.id }
+        if (ids == lastRenderedSpeedcamIds) return
         val libreMap = map ?: return
         val style = libreMap.style ?: return
         val source = style.getSourceAs<GeoJsonSource>(SPEEDCAM_SOURCE_ID) ?: return
@@ -273,6 +300,7 @@ class MapLibreMapController(
             features.add(feature)
         }
         source.setGeoJson(FeatureCollection.fromFeatures(features))
+        lastRenderedSpeedcamIds = ids
     }
 
     override fun updateRoutes(
@@ -700,7 +728,7 @@ class MapLibreMapController(
         if (showFlow) {
             runCatching {
                 val flowUrl =
-                    "https://api.tomtom.com/traffic/map/4/tile/flow/$flowStyle/{z}/{x}/{y}.png?key=$trafficApiKey&tileSize=256"
+                    "https://api.tomtom.com/traffic/map/4/tile/flow/$flowStyle/{z}/{x}/{y}.png?key=$trafficApiKey&tileSize=512"
                 val tileSet = TileSet("2.1.0", flowUrl).apply {
                     minZoom = 6f
                     maxZoom = 20f
@@ -721,7 +749,7 @@ class MapLibreMapController(
         if (showIncidents) {
             runCatching {
                 val incidentsUrl =
-                    "https://api.tomtom.com/traffic/map/4/tile/incidents/$incidentStyle/{z}/{x}/{y}.png?key=$trafficApiKey&t=-1&tileSize=256"
+                    "https://api.tomtom.com/traffic/map/4/tile/incidents/$incidentStyle/{z}/{x}/{y}.png?key=$trafficApiKey&t=-1&tileSize=512"
                 val tileSet = TileSet("2.1.0", incidentsUrl).apply {
                     minZoom = 6f
                     maxZoom = 20f
@@ -898,12 +926,14 @@ class MapLibreMapController(
             syncTrafficLayer(style)
 
             styleLoaded = true
+            lastRenderedSpeedcamIds = emptyList()
             resetCameraCache()
             lastCarLocation?.let { updateCarLocation(it, animate = false) }
             updateVisibleSpeedcams(lastSpeedcams)
             updateRoutes(lastPrimaryRoute, lastAltRoutes, lastRouteDestination, lastRouteWaypoints)
             updatePreviewRouteBadges(lastPreviewRoutes, lastPreviewSelectedIndex)
             updatePickedPoint(lastPickedPoint)
+            emitCurrentViewport()
         }
     }
 
@@ -987,32 +1017,36 @@ class MapLibreMapController(
     }
 
     private fun createSpeedSignBitmap(speedLimit: Int): Bitmap {
-        val size = 48
+        val d = context.resources.displayMetrics.density
+        val size = (24f * d).toInt().coerceIn(32, 68)
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val strokeW = size * 0.125f
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(24f, 24f, 20f, fillPaint)
+        canvas.drawCircle(cx, cy, size * 0.44f, fillPaint)
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(220, 48, 48)
             style = Paint.Style.STROKE
-            strokeWidth = 6f
+            strokeWidth = strokeW
         }
-        canvas.drawCircle(24f, 24f, 17f, borderPaint)
+        canvas.drawCircle(cx, cy, size * 0.44f - strokeW / 2f, borderPaint)
 
         val text = if (speedLimit > 0) speedLimit.toString() else "!"
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(20, 20, 24)
-            textSize = if (text.length >= 3) 14f else 18f
+            textSize = if (text.length >= 3) size * 0.30f else size * 0.38f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        val baseline = 24f - (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText(text, 24f, baseline, textPaint)
+        val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(text, cx, baseline, textPaint)
         return bmp
     }
 
@@ -1093,7 +1127,7 @@ class MapLibreMapController(
         private const val DEFAULT_ZOOM = 15.2
         private const val NAV_ZOOM = 16.8
         private const val MANUAL_ZOOM_HOLD_MS = 12_000L
-        private const val MAX_RENDERED_CAMERAS = 25
+        private const val MAX_RENDERED_CAMERAS = 250
         private const val TRAFFIC_SOURCE_ID = "tomtom-traffic-source"
         private const val TRAFFIC_LAYER_ID = "tomtom-traffic-layer"
         private const val INCIDENTS_SOURCE_ID = "tomtom-incidents-source"
@@ -1116,7 +1150,7 @@ class MapLibreMapController(
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
-        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.7 (Android; MapLibre)"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.8 (Android; MapLibre)"
         const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
         const val OPENFREEMAP_DAY_STYLE_URL = "https://tiles.openfreemap.org/styles/bright"
 
@@ -1172,7 +1206,7 @@ class MapLibreMapController(
                     "tomtom-base": {
                       "type": "raster",
                       "tiles": [
-                        "https://api.tomtom.com/map/1/tile/basic/$styleName/{z}/{x}/{y}.png?key=$apiKey&tileSize=256&language=ru-RU"
+                        "https://api.tomtom.com/map/1/tile/basic/$styleName/{z}/{x}/{y}.png?key=$apiKey&tileSize=512&language=ru-RU"
                       ],
                       "tileSize": 256,
                       "maxzoom": 20

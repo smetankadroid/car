@@ -21,8 +21,9 @@ import kotlin.math.roundToInt
 /**
  * OkHttp interceptor hooked into MapLibre's HTTP stack.
  * Intercepts virtual requests to `https://traffic-proxy.local/yandex/{theme}/{layers}/{z}/{x}/{y}.png`,
- * fetches the 1–2 overlapping Yandex EPSG:3395 traffic tiles, vertically slices & composites them
- * onto a standard 256×256 Web Mercator (EPSG:3857) transparent PNG with sub-pixel alignment.
+ * fetches the 1–2 overlapping Yandex EPSG:3395 HiDPI (`scale=2`) traffic tiles, vertically slices
+ * & composites them onto a crisp 512×512 (@2x Retina) transparent PNG rendered onto MapLibre's
+ * 256dp `RasterSource` for sharp lines on both RK3326 and Pixel 9 displays.
  */
 class YandexTrafficTileInterceptor : Interceptor {
 
@@ -32,10 +33,10 @@ class YandexTrafficTileInterceptor : Interceptor {
         .build()
 
     // Cache raw encoded PNG bytes (not Bitmaps) to avoid recycled-bitmap races across OkHttp threads
-    private val tileCache = object : LruCache<String, ByteArray>(48) {}
+    private val tileCache = object : LruCache<String, ByteArray>(32) {}
 
     private val emptyTilePng: ByteArray by lazy {
-        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         bmp.recycle()
@@ -94,9 +95,9 @@ class YandexTrafficTileInterceptor : Interceptor {
             return pngResponse(request, 200, emptyTilePng, maxAgeSec = 180)
         }
 
-        val outBitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val outBitmap = Bitmap.createBitmap(OUT_TILE_PX, OUT_TILE_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBitmap)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
         var drewAny = false
 
         for ((ty, bytes) in fetched) {
@@ -113,10 +114,10 @@ class YandexTrafficTileInterceptor : Interceptor {
                 val srcBot = ((segBot - tileWorldTop) * scaleY).roundToInt().coerceIn(srcTop, bmp.height)
                 if (srcBot <= srcTop) continue
 
-                val dstTop = ((segTop - slice.pyTop) / span * 256.0).toFloat()
-                val dstBot = ((segBot - slice.pyTop) / span * 256.0).toFloat()
+                val dstTop = ((segTop - slice.pyTop) / span * OUT_TILE_PX.toDouble()).toFloat()
+                val dstBot = ((segBot - slice.pyTop) / span * OUT_TILE_PX.toDouble()).toFloat()
                 val srcRect = Rect(0, srcTop, bmp.width, srcBot)
-                val dstRect = RectF(0f, dstTop, 256f, dstBot)
+                val dstRect = RectF(0f, dstTop, OUT_TILE_PX.toFloat(), dstBot)
                 canvas.drawBitmap(bmp, srcRect, dstRect, paint)
                 drewAny = true
             } finally {
@@ -129,7 +130,7 @@ class YandexTrafficTileInterceptor : Interceptor {
             return pngResponse(request, 200, emptyTilePng, maxAgeSec = 180)
         }
 
-        val outStream = ByteArrayOutputStream(16 * 1024)
+        val outStream = ByteArrayOutputStream(32 * 1024)
         outBitmap.compress(Bitmap.CompressFormat.PNG, 100, outStream)
         outBitmap.recycle()
         return pngResponse(request, 200, outStream.toByteArray(), maxAgeSec = 180)
@@ -150,7 +151,7 @@ class YandexTrafficTileInterceptor : Interceptor {
 
         val themeParam = if (theme == "dark") "&theme=dark" else ""
         val url = "https://core-jams-rdr-cache.maps.yandex.net/1.1/tiles" +
-            "?l=$layers&x=$x&y=$ty&z=$z&scale=1&tm=$tmBucket$themeParam"
+            "?l=$layers&x=$x&y=$ty&z=$z&scale=2&tm=$tmBucket$themeParam"
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0")
@@ -193,6 +194,7 @@ class YandexTrafficTileInterceptor : Interceptor {
 
     companion object {
         const val PROXY_HOST = "traffic-proxy.local"
+        private const val OUT_TILE_PX = 512
         private val PNG_MEDIA_TYPE = "image/png".toMediaType()
     }
 }

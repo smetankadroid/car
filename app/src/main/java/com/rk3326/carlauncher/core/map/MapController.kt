@@ -21,6 +21,16 @@ data class CarLocation(
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
+data class MapViewportBounds(
+    val southLat: Double,
+    val westLon: Double,
+    val northLat: Double,
+    val eastLon: Double,
+    val centerLat: Double,
+    val centerLon: Double,
+    val zoom: Double,
+)
+
 /**
  * Abstraction layer for the 2D navigation map.
  * Default implementation: [MapLibreMapController] (OpenGL ES, SurfaceView, zero API key).

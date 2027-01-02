@@ -267,7 +267,7 @@ class AudioPlayerController(
         tickerJob = scope.launch(Dispatchers.Main.immediate) {
             var lastStampMs = System.currentTimeMillis()
             while (isActive) {
-                delay(100L)
+                delay(250L)
                 val now = System.currentTimeMillis()
                 val delta = (now - lastStampMs).coerceIn(0L, 500L)
                 lastStampMs = now

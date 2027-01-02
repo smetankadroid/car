@@ -76,6 +76,7 @@ fun SettingsDialog(
     isDefaultHome: Boolean,
     onSaveToken: (String) -> Unit,
     onLogoutYandex: () -> Unit,
+    onToggleAutoPlayMusic: (Boolean) -> Unit,
     onSaveAndVerifyTomTomKey: (String) -> Unit,
     onClearTomTomKey: () -> Unit,
     onToggleTrafficLayer: (Boolean) -> Unit,
@@ -337,6 +338,12 @@ fun SettingsDialog(
                                 Text("Выйти (включить демо-режим)")
                             }
                         }
+                        SwitchRow(
+                            title = "Автозапуск музыки при входе",
+                            subtitle = "Сразу подключается и включает «Мою волну» при открытии лаунчера",
+                            checked = settings.autoPlayMusicOnStart,
+                            onCheckedChange = onToggleAutoPlayMusic,
+                        )
                         Text(
                             text = "Если WebView не подходит на ГУ, получите токен на телефоне/ПК и вставьте вручную (подробности в README.md).",
                             color = CarColors.TextMuted,
