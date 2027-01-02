@@ -115,7 +115,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isWeatherLoading: StateFlow<Boolean> = container.weatherRepository.isLoading
     val fmRadioState: StateFlow<FmRadioState> = container.fmRadioController.state
     val capturedRadioBroadcasts: StateFlow<List<CapturedBroadcastEvent>> = container.fmRadioController.capturedEvents
-    val activeExternalMediaSessions: StateFlow<List<String>> = container.fmRadioController.activeMediaSessions
 
     private val _settings = MutableStateFlow(LauncherSettings())
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
@@ -1074,7 +1073,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPermissions() {
         _permissionRefreshTick.value += 1
-        container.fmRadioController.refreshMediaSessions()
     }
 
     fun onLocationPermissionGranted() {
@@ -1118,7 +1116,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeMediaSource.value = mode
         if (mode == MediaSourceMode.FM_RADIO) {
             audioController.pause()
-            container.fmRadioController.refreshMediaSessions()
         } else {
             container.fmRadioController.muteOrPause()
             audioController.play()
@@ -1161,7 +1158,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshRadioSessions() = container.fmRadioController.refreshMediaSessions()
     fun clearCapturedRadioBroadcasts() = container.fmRadioController.clearCapturedEvents()
     fun simulateTestRadioBroadcast() = container.fmRadioController.simulateTestBroadcast()
 

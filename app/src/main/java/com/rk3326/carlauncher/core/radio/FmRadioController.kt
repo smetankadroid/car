@@ -1,38 +1,26 @@
 package com.rk3326.carlauncher.core.radio
 
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
-import com.rk3326.carlauncher.core.system.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.Locale
 
 /**
  * Bridges stock head-unit FM radio apps via:
  * 1) Known MCU BroadcastReceiver actions (FYT/SYU, Topway/TS, MTC/HCT, XYAUTO, Android FM) + custom user mapping
- * 2) Active MediaSession metadata/transport controls when NotificationListener access is granted
+ * 2) Vendor broadcast commands and hardware media keys for transport controls
  * 3) Live broadcast scanner buffer for diagnosing undocumented head-unit firmwares
  */
 class FmRadioController(context: Context) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val mediaSessionManager =
-        appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _state = MutableStateFlow(FmRadioState())
     val state: StateFlow<FmRadioState> = _state.asStateFlow()
@@ -40,14 +28,9 @@ class FmRadioController(context: Context) {
     private val _capturedEvents = MutableStateFlow<List<CapturedBroadcastEvent>>(emptyList())
     val capturedEvents: StateFlow<List<CapturedBroadcastEvent>> = _capturedEvents.asStateFlow()
 
-    private val _activeMediaSessions = MutableStateFlow<List<String>>(emptyList())
-    val activeMediaSessions: StateFlow<List<String>> = _activeMediaSessions.asStateFlow()
-
     private var customMapping: CustomRadioMapping = CustomRadioMapping()
     private var receiverRegistered = false
     private var registeredCustomAction: String = ""
-    private var sessionListenerRegistered = false
-    private var activeControllers: List<MediaController> = emptyList()
 
     private val broadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -91,23 +74,8 @@ class FmRadioController(context: Context) {
         }
     }
 
-    private val sessionsChangedListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-        handleActiveSessionsChanged(controllers.orEmpty())
-    }
-
-    private val controllerCallback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            syncMediaSessions()
-        }
-
-        override fun onPlaybackStateChanged(state: PlaybackState?) {
-            syncMediaSessions()
-        }
-    }
-
     fun register() {
         registerReceiverInternal()
-        tryRegisterSessionListener()
     }
 
     fun unregister() {
@@ -115,16 +83,10 @@ class FmRadioController(context: Context) {
             runCatching { appContext.unregisterReceiver(broadcastReceiver) }
             receiverRegistered = false
         }
-        detachSessionControllers()
-        if (sessionListenerRegistered) {
-            runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
-            sessionListenerRegistered = false
-        }
     }
 
     fun setStockRadioPackage(packageName: String) {
         _state.update { it.copy(stockRadioPackage = packageName.trim()) }
-        syncMediaSessions()
     }
 
     fun setCustomMapping(mapping: CustomRadioMapping) {
@@ -135,11 +97,6 @@ class FmRadioController(context: Context) {
             receiverRegistered = false
             registerReceiverInternal()
         }
-    }
-
-    fun refreshMediaSessions() {
-        tryRegisterSessionListener()
-        syncMediaSessions()
     }
 
     private fun registerReceiverInternal() {
@@ -162,91 +119,7 @@ class FmRadioController(context: Context) {
         }
     }
 
-    private fun tryRegisterSessionListener() {
-        if (sessionListenerRegistered) return
-        if (!PermissionHelper.hasNotificationListenerAccess(appContext)) return
-        val mgr = mediaSessionManager ?: return
-        val component = ComponentName(appContext, ExternalMediaListenerService::class.java)
-        runCatching {
-            mgr.addOnActiveSessionsChangedListener(sessionsChangedListener, component, mainHandler)
-            sessionListenerRegistered = true
-            handleActiveSessionsChanged(mgr.getActiveSessions(component))
-        }
-    }
-
-    private fun syncMediaSessions() {
-        if (!PermissionHelper.hasNotificationListenerAccess(appContext)) {
-            _activeMediaSessions.value = emptyList()
-            return
-        }
-        val mgr = mediaSessionManager ?: return
-        val component = ComponentName(appContext, ExternalMediaListenerService::class.java)
-        runCatching {
-            handleActiveSessionsChanged(mgr.getActiveSessions(component))
-        }
-    }
-
-    private fun handleActiveSessionsChanged(controllers: List<MediaController>) {
-        detachSessionControllers()
-        activeControllers = controllers.filterNot { it.packageName == appContext.packageName }
-        activeControllers.forEach { ctrl ->
-            runCatching { ctrl.registerCallback(controllerCallback, mainHandler) }
-        }
-        _activeMediaSessions.value = activeControllers.map { it.packageName }.distinct()
-
-        val radioController = findTargetRadioController() ?: return
-        val meta = radioController.metadata
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
-        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty().trim()
-        val playing = radioController.playbackState?.state == PlaybackState.STATE_PLAYING
-
-        val freqParsed = FmRadioBroadcastParser.normalizeFrequency(title)
-            ?: FmRadioBroadcastParser.normalizeFrequency(artist)
-
-        val stationLabel = when {
-            artist.isNotBlank() && freqParsed != null && title.contains(freqParsed.first.substringBefore(' ')) -> artist
-            title.isNotBlank() -> title
-            else -> artist
-        }
-
-        if (freqParsed != null || stationLabel.isNotBlank()) {
-            _state.update { curr ->
-                curr.copy(
-                    frequencyLabel = freqParsed?.first ?: curr.frequencyLabel,
-                    frequencyKhz = freqParsed?.second ?: curr.frequencyKhz,
-                    stationName = stationLabel.ifBlank { curr.stationName },
-                    isActive = playing,
-                    sourceDriver = "MediaSession",
-                    lastUpdatedMs = System.currentTimeMillis(),
-                )
-            }
-        }
-    }
-
-    private fun detachSessionControllers() {
-        activeControllers.forEach { ctrl ->
-            runCatching { ctrl.unregisterCallback(controllerCallback) }
-        }
-        activeControllers = emptyList()
-    }
-
-    private fun findTargetRadioController(): MediaController? {
-        val targetPkg = _state.value.stockRadioPackage
-        if (targetPkg.isNotBlank()) {
-            activeControllers.firstOrNull { it.packageName == targetPkg }?.let { return it }
-        }
-        return activeControllers.firstOrNull { ctrl ->
-            val lower = ctrl.packageName.lowercase(Locale.ROOT)
-            lower.contains("radio") || lower.contains("fm")
-        }
-    }
-
     fun nextStation() {
-        val ctrl = findTargetRadioController()
-        if (ctrl != null) {
-            runCatching { ctrl.transportControls.skipToNext() }
-            return
-        }
         if (customMapping.nextAction.isNotBlank()) {
             sendBroadcastAction(customMapping.nextAction)
             return
@@ -256,11 +129,6 @@ class FmRadioController(context: Context) {
     }
 
     fun previousStation() {
-        val ctrl = findTargetRadioController()
-        if (ctrl != null) {
-            runCatching { ctrl.transportControls.skipToPrevious() }
-            return
-        }
         if (customMapping.prevAction.isNotBlank()) {
             sendBroadcastAction(customMapping.prevAction)
             return
@@ -270,15 +138,6 @@ class FmRadioController(context: Context) {
     }
 
     fun togglePlayPause() {
-        val ctrl = findTargetRadioController()
-        if (ctrl != null) {
-            val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
-            runCatching {
-                if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
-            }
-            _state.update { it.copy(isActive = !playing, isMuted = playing) }
-            return
-        }
         if (customMapping.toggleAction.isNotBlank()) {
             sendBroadcastAction(customMapping.toggleAction)
             _state.update { it.copy(isActive = !it.isActive, isMuted = it.isActive) }
@@ -291,10 +150,7 @@ class FmRadioController(context: Context) {
     }
 
     fun muteOrPause() {
-        val ctrl = findTargetRadioController()
-        if (ctrl != null) {
-            runCatching { ctrl.transportControls.pause() }
-        } else if (customMapping.toggleAction.isNotBlank() && _state.value.isActive) {
+        if (customMapping.toggleAction.isNotBlank() && _state.value.isActive) {
             sendBroadcastAction(customMapping.toggleAction)
         } else {
             sendVendorRadioCommand(command = "pause")

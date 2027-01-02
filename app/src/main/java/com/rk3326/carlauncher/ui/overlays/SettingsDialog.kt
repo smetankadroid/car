@@ -72,7 +72,6 @@ fun SettingsDialog(
     showBackButton: Boolean,
     hasLocationPermission: Boolean,
     hasNotificationPermission: Boolean,
-    hasNotificationListener: Boolean,
     hasWriteSettings: Boolean,
     isDefaultHome: Boolean,
     onSaveToken: (String) -> Unit,
@@ -98,7 +97,6 @@ fun SettingsDialog(
     onChangeNightMapStyle: (MapStylePref) -> Unit,
     onToggleAutoBrightnessSolar: (Boolean) -> Unit,
     onSelectStockRadioPackage: (String) -> Unit,
-    onOpenNotificationListenerSettings: () -> Unit,
     onOpenRadioDiagnostics: () -> Unit,
     onOpenOfflineMaps: () -> Unit,
     onRequestLocationPermission: () -> Unit,
@@ -658,12 +656,6 @@ fun SettingsDialog(
                                 }
                             }
                         }
-                        PermissionRow(
-                            title = "Доступ к медиасессиям (RDS / треки)",
-                            granted = hasNotificationListener,
-                            actionLabel = "Открыть",
-                            onClick = onOpenNotificationListenerSettings,
-                        )
                     }
 
                     SectionCard(title = "Разрешения и система") {

@@ -61,20 +61,16 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Live head-unit FM broadcast & MediaSession scanner ("Поиск broadcast'ов радио").
+ * Live head-unit FM broadcast scanner ("Поиск broadcast'ов радио").
  * Lets the user capture undocumented MCU intents, auto-fill custom action/extra mappings, or copy logs.
  */
 @Composable
 fun RadioDiagnosticsDialog(
     fmState: FmRadioState,
     capturedEvents: List<CapturedBroadcastEvent>,
-    activeMediaSessions: List<String>,
     customMapping: CustomRadioMapping,
-    hasNotificationListener: Boolean,
     showBackButton: Boolean,
     onOpenStockRadio: () -> Unit,
-    onOpenNotificationListenerSettings: () -> Unit,
-    onRefreshSessions: () -> Unit,
     onSimulateTestBroadcast: () -> Unit,
     onClearEvents: () -> Unit,
     onSaveCustomMapping: (CustomRadioMapping) -> Unit,
@@ -161,10 +157,7 @@ fun RadioDiagnosticsDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
-                    onClick = {
-                        onRefreshSessions()
-                        onOpenStockRadio()
-                    },
+                    onClick = onOpenStockRadio,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(40.dp),
                 ) {
@@ -183,7 +176,6 @@ fun RadioDiagnosticsDialog(
                     onClick = {
                         val logText = buildString {
                             appendLine("RadioPkg: ${fmState.stockRadioPackage}")
-                            appendLine("Sessions: ${activeMediaSessions.joinToString()}")
                             capturedEvents.forEach { ev ->
                                 appendLine("[${timeFmt.format(Date(ev.timestampMs))}] ${ev.action} extras=${ev.extras}")
                             }
@@ -215,7 +207,7 @@ fun RadioDiagnosticsDialog(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Left: Captured broadcasts & MediaSessions
+                // Left: Captured broadcasts
                 Column(
                     modifier = Modifier
                         .weight(1.1f)
@@ -225,37 +217,6 @@ fun RadioDiagnosticsDialog(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "MediaSessions: ${if (hasNotificationListener) activeMediaSessions.size else "нет доступа"}",
-                            color = if (hasNotificationListener) CarColors.SuccessGreen else CarColors.WarningAmber,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (!hasNotificationListener) {
-                            Text(
-                                text = "Разрешить →",
-                                color = trackColors.accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable(onClick = onOpenNotificationListenerSettings),
-                            )
-                        }
-                    }
-                    if (activeMediaSessions.isNotEmpty()) {
-                        Text(
-                            text = activeMediaSessions.joinToString(" • "),
-                            color = CarColors.TextSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
                     Text(
                         text = "Пойманные broadcast'ы (${capturedEvents.size}) — тап заполняет форму:",
                         color = CarColors.TextPrimary,

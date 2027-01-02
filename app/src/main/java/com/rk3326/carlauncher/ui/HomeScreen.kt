@@ -75,7 +75,6 @@ fun HomeScreen(
     val activeMediaSource by viewModel.activeMediaSource.collectAsStateWithLifecycle()
     val fmRadioState by viewModel.fmRadioState.collectAsStateWithLifecycle()
     val capturedRadioBroadcasts by viewModel.capturedRadioBroadcasts.collectAsStateWithLifecycle()
-    val activeExternalMediaSessions by viewModel.activeExternalMediaSessions.collectAsStateWithLifecycle()
     val customRadioMapping by viewModel.customRadioMapping.collectAsStateWithLifecycle()
 
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
@@ -122,9 +121,6 @@ fun HomeScreen(
     }
     val hasNotificationPermission = remember(permTick) {
         PermissionHelper.hasNotificationPermission(context)
-    }
-    val hasNotificationListener = remember(permTick) {
-        PermissionHelper.hasNotificationListenerAccess(context)
     }
     val hasWriteSettings = remember(permTick) {
         PermissionHelper.hasWriteSettingsPermission(context)
@@ -286,7 +282,6 @@ fun HomeScreen(
                 onFmNext = { viewModel.fmNextStation() },
                 onOpenStockRadio = { viewModel.openStockRadioApp() },
                 onOpenRadioDiagnostics = {
-                    viewModel.refreshRadioSessions()
                     showRadioDiagnostics = true
                 },
                 onOpenLibrary = {
@@ -418,7 +413,6 @@ fun HomeScreen(
                 showBackButton = settings.fullscreenImmersive,
                 hasLocationPermission = hasLocationPermission,
                 hasNotificationPermission = hasNotificationPermission,
-                hasNotificationListener = hasNotificationListener,
                 hasWriteSettings = hasWriteSettings,
                 isDefaultHome = isDefaultHome,
                 onSaveToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
@@ -450,9 +444,7 @@ fun HomeScreen(
                 onChangeNightMapStyle = { viewModel.setNightMapStyle(it) },
                 onToggleAutoBrightnessSolar = { viewModel.setAutoBrightnessSolar(it) },
                 onSelectStockRadioPackage = { pkg -> viewModel.setStockRadioPackage(pkg) },
-                onOpenNotificationListenerSettings = { PermissionHelper.openNotificationListenerSettings(context) },
                 onOpenRadioDiagnostics = {
-                    viewModel.refreshRadioSessions()
                     showRadioDiagnostics = true
                 },
                 onOpenOfflineMaps = {
@@ -471,13 +463,9 @@ fun HomeScreen(
             RadioDiagnosticsDialog(
                 fmState = fmRadioState,
                 capturedEvents = capturedRadioBroadcasts,
-                activeMediaSessions = activeExternalMediaSessions,
                 customMapping = customRadioMapping,
-                hasNotificationListener = hasNotificationListener,
                 showBackButton = settings.fullscreenImmersive,
                 onOpenStockRadio = { viewModel.openStockRadioApp() },
-                onOpenNotificationListenerSettings = { PermissionHelper.openNotificationListenerSettings(context) },
-                onRefreshSessions = { viewModel.refreshRadioSessions() },
                 onSimulateTestBroadcast = { viewModel.simulateTestRadioBroadcast() },
                 onClearEvents = { viewModel.clearCapturedRadioBroadcasts() },
                 onSaveCustomMapping = { mapping -> viewModel.saveCustomRadioMapping(mapping) },
