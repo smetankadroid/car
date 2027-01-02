@@ -904,8 +904,8 @@ class MapLibreMapController(
             style.addLayer(
                 SymbolLayer(SPEEDCAM_LAYER_ID, SPEEDCAM_SOURCE_ID).withProperties(
                     PropertyFactory.iconImage(Expression.get("icon")),
-                    PropertyFactory.iconAllowOverlap(true),
-                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconAllowOverlap(false),
+                    PropertyFactory.iconIgnorePlacement(false),
                     PropertyFactory.iconSize(1.0f),
                 ),
             )
@@ -922,6 +922,11 @@ class MapLibreMapController(
                 ),
             )
 
+            // Strip English/Latin duplicate labels on OpenFreeMap vector styles (show Russian only)
+            if (stylePref == MapStylePref.DARK_AUTO || stylePref == MapStylePref.DAY_VECTOR) {
+                localizeVectorLabelsToRussian(style)
+            }
+
             // Live traffic overlay right below alt route casing
             syncTrafficLayer(style)
 
@@ -934,6 +939,37 @@ class MapLibreMapController(
             updatePreviewRouteBadges(lastPreviewRoutes, lastPreviewSelectedIndex)
             updatePickedPoint(lastPickedPoint)
             emitCurrentViewport()
+        }
+    }
+
+    private fun localizeVectorLabelsToRussian(style: Style) {
+        val ruExpr = Expression.coalesce(
+            Expression.get("name:ru"),
+            Expression.get("name_ru"),
+            Expression.get("name:nonlatin"),
+            Expression.get("name"),
+        )
+        runCatching {
+            for (layer in style.layers) {
+                if (layer !is SymbolLayer) continue
+                val id = layer.id
+                if (id == ROUTE_LABELS_LAYER_ID ||
+                    id == WAYPOINTS_LAYER_ID ||
+                    id == DEST_LAYER_ID ||
+                    id == SPEEDCAM_LAYER_ID ||
+                    id == CAR_LAYER_ID ||
+                    id == "highway_name_motorway"
+                ) {
+                    continue
+                }
+                val isLabelLayer = id.startsWith("place_") ||
+                    id.startsWith("water_name") ||
+                    id.startsWith("highway_name") ||
+                    layer.textField.expression?.toString()?.contains("name", ignoreCase = true) == true
+                if (isLabelLayer) {
+                    layer.setProperties(PropertyFactory.textField(ruExpr))
+                }
+            }
         }
     }
 
@@ -1018,7 +1054,7 @@ class MapLibreMapController(
 
     private fun createSpeedSignBitmap(speedLimit: Int): Bitmap {
         val d = context.resources.displayMetrics.density
-        val size = (24f * d).toInt().coerceIn(32, 68)
+        val size = (20f * d).toInt().coerceIn(28, 56)
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
@@ -1127,7 +1163,7 @@ class MapLibreMapController(
         private const val DEFAULT_ZOOM = 15.2
         private const val NAV_ZOOM = 16.8
         private const val MANUAL_ZOOM_HOLD_MS = 12_000L
-        private const val MAX_RENDERED_CAMERAS = 250
+        private const val MAX_RENDERED_CAMERAS = 45
         private const val TRAFFIC_SOURCE_ID = "tomtom-traffic-source"
         private const val TRAFFIC_LAYER_ID = "tomtom-traffic-layer"
         private const val INCIDENTS_SOURCE_ID = "tomtom-incidents-source"
@@ -1150,7 +1186,7 @@ class MapLibreMapController(
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
-        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.8 (Android; MapLibre)"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.8.1 (Android; MapLibre)"
         const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
         const val OPENFREEMAP_DAY_STYLE_URL = "https://tiles.openfreemap.org/styles/bright"
 

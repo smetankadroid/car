@@ -99,27 +99,14 @@ class LauncherPreferences(private val context: Context) {
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.carLauncherDataStore.data.map { prefs ->
-        val styleRaw = prefs[Keys.MAP_STYLE]
-        val style = runCatching {
-            if (styleRaw != null) MapStylePref.valueOf(styleRaw) else MapStylePref.DARK_AUTO
-        }.getOrDefault(MapStylePref.DARK_AUTO)
-
         val dayNightRaw = prefs[Keys.DAY_NIGHT_MODE]
         val dayNightMode = runCatching {
             if (dayNightRaw != null) DayNightMode.valueOf(dayNightRaw) else DayNightMode.NIGHT
         }.getOrDefault(DayNightMode.NIGHT)
 
-        val dayStyleRaw = prefs[Keys.DAY_MAP_STYLE]
-        val dayStyle = runCatching {
-            if (dayStyleRaw != null) MapStylePref.valueOf(dayStyleRaw)
-            else if (style.isDay) style else MapStylePref.DAY_VECTOR
-        }.getOrDefault(MapStylePref.DAY_VECTOR)
-
-        val nightStyleRaw = prefs[Keys.NIGHT_MAP_STYLE]
-        val nightStyle = runCatching {
-            if (nightStyleRaw != null) MapStylePref.valueOf(nightStyleRaw)
-            else if (!style.isDay) style else MapStylePref.DARK_AUTO
-        }.getOrDefault(MapStylePref.DARK_AUTO)
+        val dayStyle = MapStylePref.DAY_VECTOR
+        val nightStyle = MapStylePref.DARK_AUTO
+        val style = if (dayNightMode == DayNightMode.DAY) dayStyle else nightStyle
 
         LauncherSettings(
             yandexToken = prefs[Keys.YANDEX_TOKEN].orEmpty(),

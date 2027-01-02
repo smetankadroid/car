@@ -509,11 +509,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ) { vp, loc, index -> Triple(vp, loc, index) }
                 .collectLatest { (viewport, loc, index) ->
                     val next = if (viewport != null) {
-                        if (viewport.zoom < 9.5) {
+                        if (viewport.zoom < 13.0) {
                             emptyList()
                         } else {
-                            val latPad = ((viewport.northLat - viewport.southLat).coerceAtLeast(0.01)) * 0.15
-                            val lonPad = ((viewport.eastLon - viewport.westLon).coerceAtLeast(0.01)) * 0.15
+                            val latPad = ((viewport.northLat - viewport.southLat).coerceAtLeast(0.005)) * 0.1
+                            val lonPad = ((viewport.eastLon - viewport.westLon).coerceAtLeast(0.005)) * 0.1
                             index.queryBounds(
                                 southLat = viewport.southLat - latPad,
                                 westLon = viewport.westLon - lonPad,
@@ -521,18 +521,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 eastLon = viewport.eastLon + lonPad,
                                 centerLat = viewport.centerLat,
                                 centerLon = viewport.centerLon,
-                                maxCount = 250,
+                                maxCount = 45,
                             )
                         }
                     } else {
                         val cosLat = abs(cos(Math.toRadians(loc.latitude))).coerceAtLeast(0.05)
-                        index.queryNearby(loc.latitude, loc.longitude, 5000.0)
+                        index.queryNearby(loc.latitude, loc.longitude, 2000.0)
                             .sortedBy { cam ->
                                 val dLat = cam.latitude - loc.latitude
                                 val dLon = (cam.longitude - loc.longitude) * cosLat
                                 dLat * dLat + dLon * dLon
                             }
-                            .take(150)
+                            .take(30)
                     }
 
                     val currentIds = _nearbyCameras.value.map { it.id }

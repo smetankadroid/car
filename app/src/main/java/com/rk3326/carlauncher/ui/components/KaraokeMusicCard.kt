@@ -598,25 +598,51 @@ private fun KaraokeCompactHeader(
                 }
             }
         }
-        Spacer(modifier = Modifier.width(5.dp))
-        LabeledMusicChip(
+        Spacer(modifier = Modifier.width(6.dp))
+        CompactHeaderIconButton(
             icon = Icons.Rounded.Album,
-            label = "Обложка",
-            active = false,
-            compact = compact,
-            onClick = onToggleKaraoke,
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        CircularLibraryButton(
+            contentDescription = "Показать обложку",
             btnSize = btnSize,
             iconSize = iconSize,
-            onClick = onOpenLibrary,
+            onClick = onToggleKaraoke,
         )
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         FmSwitchButton(
             btnSize = btnSize,
             iconSize = iconSize,
             onClick = onSwitchToFm,
+        )
+    }
+}
+
+@Composable
+private fun CompactHeaderIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    btnSize: Dp,
+    iconSize: Dp,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    Box(
+        modifier = Modifier
+            .size(btnSize)
+            .clip(CircleShape)
+            .background(if (active) trackColors.accent.copy(alpha = 0.22f) else Color(0x18FFFFFF))
+            .border(
+                1.dp,
+                if (active) trackColors.accent.copy(alpha = 0.55f) else Color(0x1EFFFFFF),
+                CircleShape,
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (active) trackColors.accent else CarColors.TextSecondary,
+            modifier = Modifier.size(iconSize),
         )
     }
 }
@@ -662,7 +688,7 @@ private fun CoverShowcaseView(
             )
         }
 
-        // Balanced bottom metadata + crystal-clear controls row
+        // Balanced bottom metadata + spacious icon controls (tap title/cover to open Library)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -707,41 +733,32 @@ private fun CoverShowcaseView(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             if (hasLyrics) {
-                LabeledMusicChip(
+                CompactHeaderIconButton(
                     icon = Icons.Rounded.Lyrics,
-                    label = "Текст",
-                    active = true,
-                    compact = compact,
-                    onClick = onToggleKaraoke,
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                CircularLibraryButton(
+                    contentDescription = "Показать текст",
                     btnSize = btnSize,
                     iconSize = iconSize,
-                    onClick = onOpenLibrary,
+                    active = true,
+                    onClick = onToggleKaraoke,
                 )
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 FmSwitchButton(
                     btnSize = btnSize,
                     iconSize = iconSize,
                     onClick = onSwitchToFm,
                 )
             } else {
-                LabeledMusicChip(
-                    icon = Icons.Rounded.LibraryMusic,
-                    label = "Музыка",
-                    active = false,
-                    compact = compact,
+                CircularLibraryButton(
+                    btnSize = btnSize,
+                    iconSize = iconSize,
                     onClick = onOpenLibrary,
                 )
-                Spacer(modifier = Modifier.width(5.dp))
-                LabeledMusicChip(
-                    icon = Icons.Rounded.Radio,
-                    label = "FM",
-                    active = false,
-                    compact = compact,
+                Spacer(modifier = Modifier.width(6.dp))
+                FmSwitchButton(
+                    btnSize = btnSize,
+                    iconSize = iconSize,
                     onClick = onSwitchToFm,
                 )
             }

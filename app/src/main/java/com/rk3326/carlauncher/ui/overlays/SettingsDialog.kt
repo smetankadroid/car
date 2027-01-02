@@ -505,67 +505,13 @@ fun SettingsDialog(
                                 }
                             }
                         }
-                        SwitchRow(
-                            title = "Авто-яркость по солнцу",
-                            subtitle = "Переключает яркость на рассвете (90%) и закате (30%)",
-                            checked = settings.autoBrightnessSolar,
-                            onCheckedChange = onToggleAutoBrightnessSolar,
-                        )
-                        Text(
-                            text = "Дневной стиль карты:",
-                            color = CarColors.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(MapStylePref.DAY_VECTOR, MapStylePref.TOMTOM_DAY, MapStylePref.DAY_OSM).forEach { style ->
-                                val selected = settings.dayMapStyle == style
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                        .clickable { onChangeDayMapStyle(style) }
-                                        .padding(horizontal = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = style.labelRu,
-                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = "Ночной стиль карты:",
-                            color = CarColors.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(MapStylePref.DARK_AUTO, MapStylePref.TOMTOM_DARK, MapStylePref.DARK_RASTER).forEach { style ->
-                                val selected = settings.nightMapStyle == style
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                        .clickable { onChangeNightMapStyle(style) }
-                                        .padding(horizontal = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = style.labelRu,
-                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
+                        if (settings.dayNightMode == DayNightMode.AUTO_SOLAR) {
+                            SwitchRow(
+                                title = "Авто-яркость по солнцу",
+                                subtitle = "Рассвет — 90%, закат — 30%",
+                                checked = settings.autoBrightnessSolar,
+                                onCheckedChange = onToggleAutoBrightnessSolar,
+                            )
                         }
                         OutlinedButton(
                             onClick = onOpenOfflineMaps,

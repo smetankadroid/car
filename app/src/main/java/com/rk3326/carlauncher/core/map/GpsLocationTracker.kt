@@ -75,7 +75,15 @@ class GpsLocationTracker(
             val lastNet = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             val best = lastGps ?: lastNet
             if (best != null && demoJob?.isActive != true) {
-                emitRealLocation(best)
+                val ageMs = System.currentTimeMillis() - best.time
+                val fresh = ageMs in 0..30_000L
+                val sanitized = Location(best).apply {
+                    if (!fresh) {
+                        removeSpeed()
+                        removeBearing()
+                    }
+                }
+                emitRealLocation(sanitized)
             }
 
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {

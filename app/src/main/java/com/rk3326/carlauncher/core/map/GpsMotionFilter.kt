@@ -75,19 +75,13 @@ class GpsMotionFilter(
                 lastBearingDeg = rawBearingDeg
                 hasBearing = true
             }
-            val initialSpeed = if (rawSpeedKmh >= startMovingSpeedKmh) {
-                isMoving = true
-                pushSpeedSample(rawSpeedKmh)
-                rawSpeedKmh.roundToInt()
-            } else {
-                isMoving = false
-                speedSamples.clear()
-                0
-            }
+            // Start stationary on first fix; wait for a second moving fix to confirm real motion
+            isMoving = false
+            speedSamples.clear()
             return CarLocation(
                 latitude = anchorLat,
                 longitude = anchorLon,
-                speedKmh = initialSpeed,
+                speedKmh = 0,
                 bearingDeg = lastBearingDeg,
                 accuracyMeters = accuracyMeters,
                 isDemo = false,

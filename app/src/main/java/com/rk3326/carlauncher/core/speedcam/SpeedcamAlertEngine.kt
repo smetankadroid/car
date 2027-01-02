@@ -7,13 +7,13 @@ import kotlin.math.roundToInt
  * with per-camera anti-spam cooldowns for approach and overspeed sound alerts.
  */
 class SpeedcamAlertEngine(
-    private val alertRadiusMeters: Double = 1000.0,
+    private val alertRadiusMeters: Double = 700.0,
     private val directionToleranceDeg: Double = 40.0,
     private val forwardConeDeg: Double = 55.0,
     private val approachCooldownMs: Long = 30_000L,
     private val overspeedCooldownMs: Long = 4_000L,
     private val voiceCooldownMs: Long = 25_000L,
-    private val minMovingSpeedKmh: Int = 5,
+    private val minMovingSpeedKmh: Int = 10,
 ) {
     private val lastApproachAlertMs = HashMap<Long, Long>()
     private val lastOverspeedAlertMs = HashMap<Long, Long>()

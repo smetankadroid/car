@@ -14,14 +14,14 @@
 
 | Устройство | Архитектура | Файл в Releases |
 |---|---|---|
-| **Автомагнитолы Rockchip RK3326** (Android 11 / API 30, 1920×720, 32-бит) | `armeabi-v7a` | `car-launcher-v1.8.0-rk3326-armeabi-v7a.apk` |
-| **Смартфоны и современные ГУ** (включая Pixel 9 / Android 14–18 Beta, 16KB ELF) | `arm64-v8a` | `car-launcher-v1.8.0-pixel-arm64-v8a.apk` |
+| **Автомагнитолы Rockchip RK3326** (Android 11 / API 30, 1920×720, 32-бит) | `armeabi-v7a` | `car-launcher-v1.8.1-rk3326-armeabi-v7a.apk` |
+| **Смартфоны и современные ГУ** (включая Pixel 9 / Android 14–18 Beta, 16KB ELF) | `arm64-v8a` | `car-launcher-v1.8.1-pixel-arm64-v8a.apk` |
 
 Перейдите в раздел **[Releases](https://github.com/smetankadroid/car/releases/latest)** и скачайте файл под свою архитектуру.
 
 ---
 
-## Что умеет лаунчер (v1.8.0)
+## Что умеет лаунчер (v1.8.1)
 
 ### 1. Дружелюбный мастер первого запуска (Onboarding Wizard)
 При первом открытии приложение само проведёт по 3 простым шагам без копания в настройках:

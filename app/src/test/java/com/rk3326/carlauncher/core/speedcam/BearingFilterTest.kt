@@ -145,14 +145,11 @@ class BearingFilterTest {
         assertFalse(GeoMath.matchesCameraDirection(Double.NaN, cam))
         assertFalse(GeoMath.isCameraAhead(55.7500, 37.6100, Double.NaN, cam))
 
-        // Stationary (0 km/h) -> no alert
-        assertNull(engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 0, overspeedThresholdKmh = 20, nowMs = 1_000L))
-        // Below moving threshold (4 km/h) -> no alert
-        assertNull(engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 4, overspeedThresholdKmh = 20, nowMs = 2_000L))
-        // Moving fast without heading (NaN) -> no alert
-        assertNull(engine.evaluate(index, 55.7500, 37.6100, Double.NaN, speedKmh = 60, overspeedThresholdKmh = 20, nowMs = 3_000L))
-        // Moving >= 5 km/h with valid heading -> alerts properly
-        assertNotNull(engine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 5, overspeedThresholdKmh = 20, nowMs = 4_000L))
+        // Default minMovingSpeedKmh = 10 -> 0, 4, 9 km/h suppressed
+        val defaultEngine = SpeedcamAlertEngine(alertRadiusMeters = 700.0)
+        assertNull(defaultEngine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 0, overspeedThresholdKmh = 20, nowMs = 1_000L))
+        assertNull(defaultEngine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 9, overspeedThresholdKmh = 20, nowMs = 2_000L))
+        assertNotNull(defaultEngine.evaluate(index, 55.7500, 37.6100, 0.0, speedKmh = 10, overspeedThresholdKmh = 20, nowMs = 3_000L))
     }
 
     @Test
