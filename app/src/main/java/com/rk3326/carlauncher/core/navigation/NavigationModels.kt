@@ -22,6 +22,51 @@ data class SpeedLimitSection(
     val speedLimitKmh: Int,
 )
 
+enum class LaneDirection {
+    STRAIGHT,
+    SLIGHT_LEFT,
+    LEFT,
+    SHARP_LEFT,
+    LEFT_U_TURN,
+    SLIGHT_RIGHT,
+    RIGHT,
+    SHARP_RIGHT,
+    RIGHT_U_TURN,
+}
+
+data class LaneGuidanceItem(
+    val directions: List<LaneDirection>,
+    val followDirection: LaneDirection? = null,
+) {
+    val isRecommended: Boolean get() = followDirection != null
+}
+
+data class LaneSection(
+    val startPointIndex: Int,
+    val endPointIndex: Int,
+    val lanes: List<LaneGuidanceItem>,
+)
+
+data class RouteWaypoint(
+    val id: String,
+    val name: String,
+    val subtitle: String = "",
+    val lat: Double,
+    val lon: Double,
+)
+
+data class RouteSummaryEta(
+    val durationSeconds: Int,
+    val distanceMeters: Int,
+    val trafficDelaySeconds: Int = 0,
+)
+
+data class ReverseGeocodeResult(
+    val streetName: String?,
+    val fullAddress: String,
+    val city: String? = null,
+)
+
 enum class ManeuverType {
     DEPART,
     STRAIGHT,
@@ -33,6 +78,7 @@ enum class ManeuverType {
     SHARP_RIGHT,
     UTURN,
     ROUNDABOUT,
+    WAYPOINT,
     ARRIVE,
 }
 
@@ -58,6 +104,9 @@ data class NavigationRoute(
     val totalDurationSeconds: Double,
     val trafficDelaySeconds: Int = 0,
     val speedLimitSections: List<SpeedLimitSection> = emptyList(),
+    val laneSections: List<LaneSection> = emptyList(),
+    val waypoints: List<RouteWaypoint> = emptyList(),
+    val waypointVertexIndices: List<Int> = emptyList(),
 )
 
 sealed interface TomTomKeyState {
@@ -74,6 +123,7 @@ data class RoutePreviewState(
     val destLon: Double,
     val routes: List<NavigationRoute>,
     val selectedIndex: Int = 0,
+    val waypoints: List<RouteWaypoint> = emptyList(),
 ) {
     val selectedRoute: NavigationRoute?
         get() = routes.getOrNull(selectedIndex) ?: routes.firstOrNull()
@@ -100,6 +150,12 @@ data class ActiveNavigationState(
     val snappedBearingDeg: Float? = null,
     val remainingGeometry: List<RoutePoint> = emptyList(),
     val currentSpeedLimitKmh: Int? = null,
+    val activeLanes: List<LaneGuidanceItem> = emptyList(),
+    val currentRoadName: String? = null,
+    val nextWaypoint: RouteWaypoint? = null,
+    val nextWaypointIndex: Int? = null,
+    val distanceToNextWaypointMeters: Int? = null,
+    val durationToNextWaypointSeconds: Int? = null,
 )
 
 data class PlaceSearchResult(

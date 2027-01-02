@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Flag
@@ -65,9 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -84,11 +87,14 @@ import com.rk3326.carlauncher.core.map.CameraFollowMode
 import com.rk3326.carlauncher.core.map.CarLocation
 import com.rk3326.carlauncher.core.map.MapLibreMapController
 import com.rk3326.carlauncher.core.navigation.ActiveNavigationState
+import com.rk3326.carlauncher.core.navigation.LaneDirection
+import com.rk3326.carlauncher.core.navigation.LaneGuidanceItem
 import com.rk3326.carlauncher.core.navigation.ManeuverType
 import com.rk3326.carlauncher.core.navigation.NavigationRoute
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.RoutePoint
 import com.rk3326.carlauncher.core.navigation.RoutePreviewState
+import com.rk3326.carlauncher.core.navigation.RouteSummaryEta
 import com.rk3326.carlauncher.core.navigation.SavedPlace
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.Speedcam
@@ -103,8 +109,8 @@ import kotlin.math.abs
 /**
  * Center-left main card:
  * Built-in 2D turn-by-turn navigator on MapLibre SurfaceView (zero external navigator handoff,
- * zero GPS badge): multi-route preview with selectable on-map badges, lower-third guidance camera,
- * road snapping, clean single-bar maneuver banner, compact trip bar, speed badge & speedcams.
+ * zero GPS badge): multi-route preview with selectable on-map badges, waypoints, lane guidance,
+ * lower-third guidance camera, Home/Work ETA, current street pill, speed badge & speedcams.
  */
 @Composable
 fun MapCard(
@@ -128,6 +134,9 @@ fun MapCard(
     mapStyle: MapStylePref,
     homePlace: SavedPlace?,
     workPlace: SavedPlace?,
+    homeEta: RouteSummaryEta?,
+    workEta: RouteSummaryEta?,
+    currentStreetName: String?,
     favoritePlaces: List<SavedPlace>,
     onRequestLocationPermission: () -> Unit,
     onMapTap: (Double, Double) -> Unit,
@@ -139,6 +148,9 @@ fun MapCard(
     onRequestOverview: () -> Unit,
     onToggleTraffic: () -> Unit,
     onOpenSearch: () -> Unit,
+    onAddWaypointClick: () -> Unit,
+    onRemovePreviewWaypoint: (String) -> Unit,
+    onRemoveNextActiveWaypoint: () -> Unit,
     onNavigateSavedPlace: (SavedPlace) -> Unit,
     onSavePreviewAsHome: () -> Unit,
     onSavePreviewAsWork: () -> Unit,
@@ -199,10 +211,15 @@ fun MapCard(
             activeNavigation != null -> {
                 val primary = activeNavigation.remainingGeometry.ifEmpty { activeNavigation.route.geometry }
                 val dest = RoutePoint(activeNavigation.route.destLat, activeNavigation.route.destLon)
+                val nextWpIdx = activeNavigation.nextWaypointIndex ?: activeNavigation.route.waypoints.size
+                val remainingWps = activeNavigation.route.waypoints.drop(nextWpIdx).map {
+                    RoutePoint(it.lat, it.lon)
+                }
                 mapController.updateRoutes(
                     primaryRoute = primary,
                     alternativeRoutes = emptyList(),
                     destination = dest,
+                    waypoints = remainingWps,
                 )
                 mapController.updatePreviewRouteBadges(emptyList(), 0)
                 mapController.setNavigationActive(true)
@@ -212,16 +229,23 @@ fun MapCard(
                 val alternatives = routePreview.routes.filterIndexed { idx, _ ->
                     idx != routePreview.selectedIndex
                 }.map { it.geometry }
+                val wps = routePreview.waypoints.map { RoutePoint(it.lat, it.lon) }
                 mapController.updateRoutes(
                     primaryRoute = selected?.geometry,
                     alternativeRoutes = alternatives,
                     destination = RoutePoint(routePreview.destLat, routePreview.destLon),
+                    waypoints = wps,
                 )
                 mapController.updatePreviewRouteBadges(routePreview.routes, routePreview.selectedIndex)
                 mapController.setNavigationActive(false)
             }
             else -> {
-                mapController.updateRoutes(primaryRoute = null, alternativeRoutes = emptyList(), destination = null)
+                mapController.updateRoutes(
+                    primaryRoute = null,
+                    alternativeRoutes = emptyList(),
+                    destination = null,
+                    waypoints = emptyList(),
+                )
                 mapController.updatePreviewRouteBadges(emptyList(), 0)
                 mapController.setNavigationActive(false)
             }
@@ -232,7 +256,7 @@ fun MapCard(
         mapController.updatePickedPoint(pickedPoint)
     }
 
-    LaunchedEffect(routePreview?.destLat, routePreview?.destLon, routePreview?.routes?.size) {
+    LaunchedEffect(routePreview?.destLat, routePreview?.destLon, routePreview?.routes?.size, routePreview?.waypoints?.size) {
         val preview = routePreview
         if (preview != null && preview.routes.isNotEmpty() && activeNavigation == null) {
             mapController.fitRoutesOverview(preview.routes, carLocation, isPreview = true)
@@ -396,7 +420,12 @@ fun MapCard(
                         exit = fadeOut(),
                     ) {
                         activeNavigation?.let { nav ->
-                            ManeuverHeaderCard(nav = nav, compact = compact)
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                ManeuverHeaderCard(nav = nav, compact = compact)
+                                if (nav.activeLanes.isNotEmpty()) {
+                                    LaneGuidanceStrip(lanes = nav.activeLanes, compact = compact)
+                                }
+                            }
                         }
                     }
                 }
@@ -412,7 +441,7 @@ fun MapCard(
                 }
             }
 
-            // Bottom-left "Куда?" search pill + Home/Work quick chips
+            // Bottom-left current street pill + "Куда?" search pill + Home/Work ETA quick chips
             AnimatedVisibility(
                 visible = routePreview == null && activeNavigation == null,
                 enter = fadeIn(),
@@ -422,88 +451,119 @@ fun MapCard(
                     .padding(start = hudPad, end = ctrlEndReserve, bottom = hudPad),
             ) {
                 val chipH = if (compact) 36.dp else 40.dp
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (!currentStreetName.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xD90B111A))
+                                .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Place,
+                                contentDescription = null,
+                                tint = trackColors.accent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = currentStreetName,
+                                color = CarColors.TextPrimary,
+                                fontSize = if (compact) 11.sp else 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
                     Row(
-                        modifier = Modifier
-                            .height(chipH)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xEE0D131F))
-                            .border(1.dp, trackColors.accent.copy(alpha = 0.48f), RoundedCornerShape(18.dp))
-                            .clickable(onClick = onOpenSearch)
-                            .padding(horizontal = if (compact) 12.dp else 14.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Поиск адреса",
-                            tint = trackColors.accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Куда?",
-                            color = CarColors.TextPrimary,
-                            fontSize = if (compact) 13.sp else 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-
-                    if (homePlace != null) {
-                        QuickSavedChip(
-                            icon = Icons.Rounded.Home,
-                            label = "Дом",
-                            tint = trackColors.accent,
-                            compact = compact,
-                            onClick = { onNavigateSavedPlace(homePlace) },
-                        )
-                    }
-
-                    if (workPlace != null) {
-                        QuickSavedChip(
-                            icon = Icons.Rounded.Work,
-                            label = "Работа",
-                            tint = trackColors.accent,
-                            compact = compact,
-                            onClick = { onNavigateSavedPlace(workPlace) },
-                        )
-                    }
-
-                    if (!hasLocationPermission) {
                         Row(
                             modifier = Modifier
                                 .height(chipH)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xE82A1618))
-                                .border(1.dp, CarColors.OverspeedRed.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                                .clickable(onClick = onRequestLocationPermission)
-                                .padding(horizontal = 11.dp),
+                                .background(Color(0xEE0D131F))
+                                .border(1.dp, trackColors.accent.copy(alpha = 0.48f), RoundedCornerShape(18.dp))
+                                .clickable(onClick = onOpenSearch)
+                                .padding(horizontal = if (compact) 12.dp else 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocationOff,
-                                contentDescription = null,
-                                tint = Color(0xFFFFB4B4),
-                                modifier = Modifier.size(15.dp),
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Поиск адреса",
+                                tint = trackColors.accent,
+                                modifier = Modifier.size(16.dp),
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Включить геолокацию",
-                                color = Color(0xFFFFD6D6),
-                                fontSize = 11.sp,
+                                text = "Куда?",
+                                color = CarColors.TextPrimary,
+                                fontSize = if (compact) 13.sp else 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                             )
+                        }
+
+                        if (homePlace != null) {
+                            QuickSavedChip(
+                                icon = Icons.Rounded.Home,
+                                label = "Дом",
+                                eta = homeEta,
+                                tint = trackColors.accent,
+                                compact = compact,
+                                onClick = { onNavigateSavedPlace(homePlace) },
+                            )
+                        }
+
+                        if (workPlace != null) {
+                            QuickSavedChip(
+                                icon = Icons.Rounded.Work,
+                                label = "Работа",
+                                eta = workEta,
+                                tint = trackColors.accent,
+                                compact = compact,
+                                onClick = { onNavigateSavedPlace(workPlace) },
+                            )
+                        }
+
+                        if (!hasLocationPermission) {
+                            Row(
+                                modifier = Modifier
+                                    .height(chipH)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xE82A1618))
+                                    .border(1.dp, CarColors.OverspeedRed.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                                    .clickable(onClick = onRequestLocationPermission)
+                                    .padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOff,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFFB4B4),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Включить геолокацию",
+                                    color = Color(0xFFFFD6D6),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom-center Ultra-Compact 2-row Multi-Route Preview Card
+            // Bottom-center Ultra-Compact Multi-Route Preview Card (with optional waypoint chips)
             AnimatedVisibility(
                 visible = routePreview != null && activeNavigation == null,
                 enter = fadeIn(),
@@ -523,6 +583,8 @@ fun MapCard(
                         isFavorite = isPreviewFavorite,
                         compact = compact,
                         onSelectRoute = onSelectPreviewRoute,
+                        onAddWaypoint = onAddWaypointClick,
+                        onRemoveWaypoint = onRemovePreviewWaypoint,
                         onSaveAsHome = onSavePreviewAsHome,
                         onSaveAsWork = onSavePreviewAsWork,
                         onToggleFavorite = onTogglePreviewFavorite,
@@ -547,6 +609,8 @@ fun MapCard(
                         nav = nav,
                         isVoiceMuted = isVoiceMuted,
                         compact = compact,
+                        onAddWaypoint = onAddWaypointClick,
+                        onRemoveNextWaypoint = onRemoveNextActiveWaypoint,
                         onToggleMute = onToggleVoiceMute,
                         onOverview = onRequestOverview,
                         onStop = onCancelNavigation,
@@ -679,13 +743,175 @@ private fun ManeuverHeaderCard(
 }
 
 @Composable
+private fun LaneGuidanceStrip(
+    lanes: List<LaneGuidanceItem>,
+    compact: Boolean,
+) {
+    val shown = lanes.take(8)
+    val trackColors = LocalTrackColors.current
+    val laneW = if (compact) 26.dp else 30.dp
+    val laneH = if (compact) 28.dp else 32.dp
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color(0xE80A1220))
+            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(11.dp))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        shown.forEachIndexed { idx, lane ->
+            val highlightColor = if (lane.isRecommended) Color.White else Color(0x56A8B8CE)
+            val accentColor = if (lane.isRecommended) trackColors.accent else highlightColor
+            Canvas(
+                modifier = Modifier.size(width = laneW, height = laneH),
+            ) {
+                val cx = size.width * 0.5f
+                val bottomY = size.height * 0.84f
+                val stroke = Stroke(
+                    width = if (lane.isRecommended) 3.2f else 2.2f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                )
+                lane.directions.forEach { dir ->
+                    val isFollow = lane.followDirection == dir
+                    val col = if (isFollow) Color.White else if (lane.isRecommended) accentColor.copy(alpha = 0.35f) else highlightColor
+                    drawLaneArrow(
+                        dir = dir,
+                        cx = cx,
+                        bottomY = bottomY,
+                        w = size.width,
+                        h = size.height,
+                        color = col,
+                        stroke = if (isFollow) {
+                            Stroke(width = 3.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        } else {
+                            stroke
+                        },
+                    )
+                }
+            }
+            if (idx < shown.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(if (compact) 16.dp else 20.dp)
+                        .background(Color(0x28FFFFFF)),
+                )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLaneArrow(
+    dir: LaneDirection,
+    cx: Float,
+    bottomY: Float,
+    w: Float,
+    h: Float,
+    color: Color,
+    stroke: Stroke,
+) {
+    val topY = h * 0.18f
+    val midY = h * 0.52f
+    val head = minOf(w, h) * 0.18f
+    val path = Path().apply {
+        when (dir) {
+            LaneDirection.STRAIGHT -> {
+                moveTo(cx, bottomY)
+                lineTo(cx, topY)
+                moveTo(cx - head * 0.7f, topY + head * 0.8f)
+                lineTo(cx, topY)
+                lineTo(cx + head * 0.7f, topY + head * 0.8f)
+            }
+            LaneDirection.LEFT -> {
+                moveTo(cx + w * 0.12f, bottomY)
+                lineTo(cx + w * 0.12f, midY)
+                lineTo(cx - w * 0.24f, midY)
+                moveTo(cx - w * 0.10f, midY - head * 0.7f)
+                lineTo(cx - w * 0.26f, midY)
+                lineTo(cx - w * 0.10f, midY + head * 0.7f)
+            }
+            LaneDirection.RIGHT -> {
+                moveTo(cx - w * 0.12f, bottomY)
+                lineTo(cx - w * 0.12f, midY)
+                lineTo(cx + w * 0.24f, midY)
+                moveTo(cx + w * 0.10f, midY - head * 0.7f)
+                lineTo(cx + w * 0.26f, midY)
+                lineTo(cx + w * 0.10f, midY + head * 0.7f)
+            }
+            LaneDirection.SLIGHT_LEFT -> {
+                moveTo(cx + w * 0.10f, bottomY)
+                lineTo(cx + w * 0.10f, midY + h * 0.06f)
+                lineTo(cx - w * 0.20f, topY + h * 0.04f)
+                moveTo(cx - w * 0.22f, topY + h * 0.22f)
+                lineTo(cx - w * 0.20f, topY + h * 0.04f)
+                lineTo(cx - w * 0.02f, topY + h * 0.09f)
+            }
+            LaneDirection.SLIGHT_RIGHT -> {
+                moveTo(cx - w * 0.10f, bottomY)
+                lineTo(cx - w * 0.10f, midY + h * 0.06f)
+                lineTo(cx + w * 0.20f, topY + h * 0.04f)
+                moveTo(cx + w * 0.22f, topY + h * 0.22f)
+                lineTo(cx + w * 0.20f, topY + h * 0.04f)
+                lineTo(cx + w * 0.02f, topY + h * 0.09f)
+            }
+            LaneDirection.SHARP_LEFT -> {
+                moveTo(cx + w * 0.14f, bottomY)
+                lineTo(cx + w * 0.14f, midY - h * 0.08f)
+                lineTo(cx - w * 0.22f, midY + h * 0.14f)
+                moveTo(cx - w * 0.22f, midY - h * 0.02f)
+                lineTo(cx - w * 0.22f, midY + h * 0.14f)
+                lineTo(cx - w * 0.05f, midY + h * 0.16f)
+            }
+            LaneDirection.SHARP_RIGHT -> {
+                moveTo(cx - w * 0.14f, bottomY)
+                lineTo(cx - w * 0.14f, midY - h * 0.08f)
+                lineTo(cx + w * 0.22f, midY + h * 0.14f)
+                moveTo(cx + w * 0.22f, midY - h * 0.02f)
+                lineTo(cx + w * 0.22f, midY + h * 0.14f)
+                lineTo(cx + w * 0.05f, midY + h * 0.16f)
+            }
+            LaneDirection.LEFT_U_TURN -> {
+                moveTo(cx + w * 0.16f, bottomY)
+                lineTo(cx + w * 0.16f, topY + h * 0.16f)
+                cubicTo(cx + w * 0.16f, topY - h * 0.02f, cx - w * 0.18f, topY - h * 0.02f, cx - w * 0.18f, topY + h * 0.16f)
+                lineTo(cx - w * 0.18f, midY + h * 0.18f)
+                moveTo(cx - w * 0.30f, midY + h * 0.04f)
+                lineTo(cx - w * 0.18f, midY + h * 0.20f)
+                lineTo(cx - w * 0.06f, midY + h * 0.04f)
+            }
+            LaneDirection.RIGHT_U_TURN -> {
+                moveTo(cx - w * 0.16f, bottomY)
+                lineTo(cx - w * 0.16f, topY + h * 0.16f)
+                cubicTo(cx - w * 0.16f, topY - h * 0.02f, cx + w * 0.18f, topY - h * 0.02f, cx + w * 0.18f, topY + h * 0.16f)
+                lineTo(cx + w * 0.18f, midY + h * 0.18f)
+                moveTo(cx + w * 0.06f, midY + h * 0.04f)
+                lineTo(cx + w * 0.18f, midY + h * 0.20f)
+                lineTo(cx + w * 0.30f, midY + h * 0.04f)
+            }
+        }
+    }
+    drawPath(path = path, color = color, style = stroke)
+}
+
+@Composable
 private fun QuickSavedChip(
     icon: ImageVector,
     label: String,
+    eta: RouteSummaryEta?,
     tint: Color,
     compact: Boolean,
     onClick: () -> Unit,
 ) {
+    val etaMin = eta?.let { (it.durationSeconds / 60).coerceAtLeast(1) }
+    val delaySec = eta?.trafficDelaySeconds ?: 0
+    val etaColor = when {
+        delaySec >= 600 -> CarColors.OverspeedRed
+        delaySec >= 300 -> CarColors.WarningAmber
+        else -> CarColors.TextSecondary
+    }
+
     Row(
         modifier = Modifier
             .height(if (compact) 36.dp else 40.dp)
@@ -710,6 +936,17 @@ private fun QuickSavedChip(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+        if (etaMin != null) {
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "· $etaMin мин",
+                color = etaColor,
+                fontSize = if (compact) 11.sp else 12.sp,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -720,6 +957,8 @@ private fun RoutePreviewCard(
     isFavorite: Boolean,
     compact: Boolean,
     onSelectRoute: (Int) -> Unit,
+    onAddWaypoint: () -> Unit,
+    onRemoveWaypoint: (String) -> Unit,
     onSaveAsHome: () -> Unit,
     onSaveAsWork: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -738,9 +977,9 @@ private fun RoutePreviewCard(
             .background(Color(0xF20D1320))
             .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(18.dp))
             .padding(horizontal = 11.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Row 1: destination title + compact icon actions
+        // Row 1: destination title + "+ Заезд" + compact icon actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -752,15 +991,54 @@ private fun RoutePreviewCard(
                 tint = CarColors.OverspeedRed,
                 modifier = Modifier.size(16.dp),
             )
-            Text(
-                text = preview.destinationName,
-                color = CarColors.TextPrimary,
-                fontSize = if (compact) 13.sp else 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = preview.destinationName,
+                    color = CarColors.TextPrimary,
+                    fontSize = if (compact) 13.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (preview.destinationSubtitle.isNotBlank() &&
+                    !preview.destinationName.contains(preview.destinationSubtitle, ignoreCase = true)
+                ) {
+                    Text(
+                        text = preview.destinationSubtitle,
+                        color = CarColors.TextMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (preview.waypoints.size < 3) {
+                Row(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x24F5A623))
+                        .border(1.dp, Color(0x66F5A623), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onAddWaypoint)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddLocationAlt,
+                        contentDescription = "Заехать по пути",
+                        tint = Color(0xFFFFC857),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "Заезд",
+                        color = Color(0xFFFFD885),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
             PreviewMiniIconButton(
                 icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                 contentDescription = "Избранное",
@@ -789,6 +1067,45 @@ private fun RoutePreviewCard(
                 bg = Color(0x1CFFFFFF),
                 onClick = onDismiss,
             )
+        }
+
+        // Optional removable waypoint chips row
+        if (preview.waypoints.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                preview.waypoints.forEachIndexed { idx, wp ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x22F5A623))
+                            .border(1.dp, Color(0x55F5A623), RoundedCornerShape(10.dp))
+                            .clickable { onRemoveWaypoint(wp.id) }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "${idx + 1}. ${wp.name}",
+                            color = Color(0xFFFFDF9B),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Убрать точку",
+                            tint = Color(0xFFFFC857),
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
         }
 
         // Row 2: scrollable route options + compact "Поехать" button
@@ -966,6 +1283,8 @@ private fun ActiveTripBar(
     nav: ActiveNavigationState,
     isVoiceMuted: Boolean,
     compact: Boolean,
+    onAddWaypoint: () -> Unit,
+    onRemoveNextWaypoint: () -> Unit,
     onToggleMute: () -> Unit,
     onOverview: () -> Unit,
     onStop: () -> Unit,
@@ -1024,9 +1343,51 @@ private fun ActiveTripBar(
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
             )
+            val wp = nav.nextWaypoint
+            val wpDist = nav.distanceToNextWaypointMeters
+            if (wp != null && wpDist != null) {
+                Row(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clickable(onClick = onRemoveNextWaypoint),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Заезд: ${wp.name} • ${formatDistance(wpDist)}",
+                        color = Color(0xFFFFC857),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Пропустить заезд",
+                        tint = Color(0xFFFFC857),
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(actionSize)
+                    .clip(CircleShape)
+                    .background(Color(0x24F5A623))
+                    .clickable(onClick = onAddWaypoint),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddLocationAlt,
+                    contentDescription = "Заехать по пути",
+                    tint = Color(0xFFFFC857),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             Box(
                 modifier = Modifier
                     .size(actionSize)
@@ -1083,6 +1444,7 @@ private fun maneuverIcon(type: ManeuverType): ImageVector = when (type) {
     ManeuverType.SLIGHT_RIGHT -> Icons.Rounded.TurnSlightRight
     ManeuverType.UTURN -> Icons.Rounded.UTurnLeft
     ManeuverType.ROUNDABOUT -> Icons.Rounded.RoundaboutRight
+    ManeuverType.WAYPOINT -> Icons.Rounded.Place
     ManeuverType.ARRIVE -> Icons.Rounded.Flag
     else -> Icons.Rounded.Straight
 }

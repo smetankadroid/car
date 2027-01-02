@@ -47,16 +47,24 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rk3326.carlauncher.core.navigation.TomTomKeyState
+import com.rk3326.carlauncher.core.radio.FmRadioState
 import com.rk3326.carlauncher.core.speedcam.SpeedcamDatasetInfo
+import com.rk3326.carlauncher.core.system.DayNightMode
+import com.rk3326.carlauncher.core.system.InstalledApp
 import com.rk3326.carlauncher.core.system.LauncherSettings
 import com.rk3326.carlauncher.core.system.MapStylePref
+import com.rk3326.carlauncher.core.weather.SolarTimes
 import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
+import java.util.Locale
 
 @Composable
 fun SettingsDialog(
     settings: LauncherSettings,
+    apps: List<InstalledApp>,
+    solarTimes: SolarTimes,
+    fmState: FmRadioState,
     authState: AuthState,
     tomtomKeyState: TomTomKeyState,
     speedcamInfo: SpeedcamDatasetInfo,
@@ -64,6 +72,7 @@ fun SettingsDialog(
     showBackButton: Boolean,
     hasLocationPermission: Boolean,
     hasNotificationPermission: Boolean,
+    hasNotificationListener: Boolean,
     hasWriteSettings: Boolean,
     isDefaultHome: Boolean,
     onSaveToken: (String) -> Unit,
@@ -84,7 +93,13 @@ fun SettingsDialog(
     onToggleDemoGps: (Boolean) -> Unit,
     onToggleFullscreen: (Boolean) -> Unit,
     onToggleMcuDim: (Boolean) -> Unit,
-    onChangeMapStyle: (MapStylePref) -> Unit,
+    onChangeDayNightMode: (DayNightMode) -> Unit,
+    onChangeDayMapStyle: (MapStylePref) -> Unit,
+    onChangeNightMapStyle: (MapStylePref) -> Unit,
+    onToggleAutoBrightnessSolar: (Boolean) -> Unit,
+    onSelectStockRadioPackage: (String) -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onOpenRadioDiagnostics: () -> Unit,
     onOpenOfflineMaps: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -96,6 +111,7 @@ fun SettingsDialog(
     var tokenInput by remember(settings.yandexToken) { mutableStateOf(settings.yandexToken) }
     var tomtomInput by remember(settings.tomtomApiKey) { mutableStateOf(settings.tomtomApiKey) }
     var showOAuthWebView by remember { mutableStateOf(false) }
+    var showRadioPicker by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -458,36 +474,91 @@ fun SettingsDialog(
                             onCheckedChange = onToggleMcuDim,
                         )
                         Text(
-                            text = "Стиль 2D-карты MapLibre:",
+                            text = "Авторежим день / ночь (Восход ${solarTimes.sunriseFormatted} • Закат ${solarTimes.sunsetFormatted}):",
                             color = CarColors.TextSecondary,
                             fontSize = 13.sp,
                         )
-                        val styleRows = listOf(
-                            listOf(MapStylePref.DARK_AUTO, MapStylePref.DAY_VECTOR, MapStylePref.TOMTOM_DARK),
-                            listOf(MapStylePref.TOMTOM_DAY, MapStylePref.DARK_RASTER, MapStylePref.DAY_OSM),
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DayNightMode.entries.forEach { mode ->
+                                val selected = settings.dayNightMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeDayNightMode(mode) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = mode.labelRu,
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        SwitchRow(
+                            title = "Авто-яркость по солнцу",
+                            subtitle = "Переключает яркость на рассвете (90%) и закате (30%)",
+                            checked = settings.autoBrightnessSolar,
+                            onCheckedChange = onToggleAutoBrightnessSolar,
                         )
-                        styleRows.forEach { rowStyles ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rowStyles.forEach { style ->
-                                    val selected = settings.mapStyle == style
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                            .clickable { onChangeMapStyle(style) }
-                                            .padding(horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = style.labelRu,
-                                            color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                        )
-                                    }
+                        Text(
+                            text = "Дневной стиль карты:",
+                            color = CarColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(MapStylePref.DAY_VECTOR, MapStylePref.TOMTOM_DAY, MapStylePref.DAY_OSM).forEach { style ->
+                                val selected = settings.dayMapStyle == style
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeDayMapStyle(style) }
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = style.labelRu,
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Ночной стиль карты:",
+                            color = CarColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(MapStylePref.DARK_AUTO, MapStylePref.TOMTOM_DARK, MapStylePref.DARK_RASTER).forEach { style ->
+                                val selected = settings.nightMapStyle == style
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeNightMapStyle(style) }
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = style.labelRu,
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
@@ -507,6 +578,92 @@ fun SettingsDialog(
                                 maxLines = 1,
                             )
                         }
+                    }
+
+                    SectionCard(title = "FM-радио магнитолы") {
+                        val selectedAppLabel = remember(settings.stockRadioPackage, apps) {
+                            apps.firstOrNull { it.packageName == settings.stockRadioPackage }?.label
+                                ?: settings.stockRadioPackage.ifBlank { "Не выбрано (автопоиск)" }
+                        }
+                        Text(
+                            text = "Сигнал: ${fmState.frequencyLabel}${if (fmState.stationName.isNotBlank()) " • ${fmState.stationName}" else ""}${if (fmState.sourceDriver.isNotBlank()) " (${fmState.sourceDriver})" else ""}",
+                            color = if (fmState.frequencyKhz != null) CarColors.SuccessGreen else CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Приложение радио: $selectedAppLabel",
+                            color = CarColors.TextPrimary,
+                            fontSize = 13.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showRadioPicker = !showRadioPicker },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text(if (showRadioPicker) "Скрыть список" else "Выбрать приложение", maxLines = 1, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = onOpenRadioDiagnostics,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Поиск broadcast'ов", maxLines = 1, fontSize = 12.sp)
+                            }
+                        }
+                        if (showRadioPicker) {
+                            val sortedApps = remember(apps) {
+                                apps.sortedByDescending { app ->
+                                    val p = app.packageName.lowercase(Locale.ROOT)
+                                    val l = app.label.lowercase(Locale.ROOT)
+                                    p.contains("radio") || l.contains("radio") || l.contains("радио")
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                sortedApps.take(16).forEach { app ->
+                                    val selected = app.packageName == settings.stockRadioPackage
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) trackColors.accent.copy(alpha = 0.2f) else CarColors.SurfaceCard)
+                                            .clickable {
+                                                onSelectStockRadioPackage(app.packageName)
+                                                showRadioPicker = false
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = app.label,
+                                            color = CarColors.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            color = CarColors.TextMuted,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        PermissionRow(
+                            title = "Доступ к медиасессиям (RDS / треки)",
+                            granted = hasNotificationListener,
+                            actionLabel = "Открыть",
+                            onClick = onOpenNotificationListenerSettings,
+                        )
                     }
 
                     SectionCard(title = "Разрешения и система") {

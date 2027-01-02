@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
+import com.rk3326.carlauncher.core.navigation.RouteSummaryEta
 import com.rk3326.carlauncher.core.navigation.SavedPlace
 import com.rk3326.carlauncher.core.speedcam.GeoMath
 import com.rk3326.carlauncher.ui.theme.CarColors
@@ -72,6 +73,7 @@ private val QUICK_POIS = listOf("АЗС", "Кафе", "Мойка", "Парко�
 
 private enum class PlacePickMode {
     NAVIGATE,
+    ADD_WAYPOINT,
     SET_HOME,
     SET_WORK,
 }
@@ -82,13 +84,17 @@ fun PlaceSearchSheet(
     recentDestinations: List<PlaceSearchResult>,
     homePlace: SavedPlace?,
     workPlace: SavedPlace?,
+    homeEta: RouteSummaryEta?,
+    workEta: RouteSummaryEta?,
     favorites: List<SavedPlace>,
     carLat: Double,
     carLon: Double,
     isSearching: Boolean,
     showBackButton: Boolean,
+    initialAddWaypointMode: Boolean = false,
     onSearch: (query: String, boundedOnly: Boolean) -> Unit,
     onSelectPlace: (PlaceSearchResult) -> Unit,
+    onAddWaypoint: (PlaceSearchResult) -> Unit,
     onNavigateSaved: (SavedPlace) -> Unit,
     onSetHome: (PlaceSearchResult) -> Unit,
     onSetWork: (PlaceSearchResult) -> Unit,
@@ -100,7 +106,9 @@ fun PlaceSearchSheet(
 ) {
     val trackColors = LocalTrackColors.current
     var query by remember { mutableStateOf("") }
-    var pickMode by remember { mutableStateOf(PlacePickMode.NAVIGATE) }
+    var pickMode by remember(initialAddWaypointMode) {
+        mutableStateOf(if (initialAddWaypointMode) PlacePickMode.ADD_WAYPOINT else PlacePickMode.NAVIGATE)
+    }
 
     LaunchedEffect(query) {
         val trimmed = query.trim()
@@ -119,6 +127,7 @@ fun PlaceSearchSheet(
     val handleSelectResult: (PlaceSearchResult) -> Unit = { place ->
         when (pickMode) {
             PlacePickMode.NAVIGATE -> onSelectPlace(place)
+            PlacePickMode.ADD_WAYPOINT -> onAddWaypoint(place)
             PlacePickMode.SET_HOME -> {
                 onSetHome(place)
                 pickMode = PlacePickMode.NAVIGATE
@@ -127,6 +136,21 @@ fun PlaceSearchSheet(
                 onSetWork(place)
                 pickMode = PlacePickMode.NAVIGATE
             }
+        }
+    }
+
+    val handleSelectSaved: (SavedPlace) -> Unit = { saved ->
+        if (pickMode == PlacePickMode.ADD_WAYPOINT) {
+            onAddWaypoint(
+                PlaceSearchResult(
+                    name = saved.name,
+                    subtitle = saved.subtitle,
+                    lat = saved.lat,
+                    lon = saved.lon,
+                ),
+            )
+        } else {
+            onNavigateSaved(saved)
         }
     }
 
@@ -155,8 +179,11 @@ fun PlaceSearchSheet(
                             .clip(CircleShape)
                             .background(Color(0x16FFFFFF))
                             .clickable {
-                                if (pickMode != PlacePickMode.NAVIGATE) pickMode = PlacePickMode.NAVIGATE
-                                else onDismiss()
+                                if (pickMode == PlacePickMode.SET_HOME || pickMode == PlacePickMode.SET_WORK) {
+                                    pickMode = PlacePickMode.NAVIGATE
+                                } else {
+                                    onDismiss()
+                                }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -171,6 +198,7 @@ fun PlaceSearchSheet(
                 Text(
                     text = when (pickMode) {
                         PlacePickMode.NAVIGATE -> "Куда поедем?"
+                        PlacePickMode.ADD_WAYPOINT -> "Заехать по пути"
                         PlacePickMode.SET_HOME -> "Указать адрес: Дом"
                         PlacePickMode.SET_WORK -> "Указать адрес: Работа"
                     },
@@ -179,7 +207,7 @@ fun PlaceSearchSheet(
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                if (pickMode != PlacePickMode.NAVIGATE) {
+                if (pickMode == PlacePickMode.SET_HOME || pickMode == PlacePickMode.SET_WORK) {
                     OutlinedButton(
                         onClick = {
                             if (pickMode == PlacePickMode.SET_HOME) onSaveCurrentAsHome()
@@ -222,8 +250,9 @@ fun PlaceSearchSheet(
                         icon = Icons.Rounded.Home,
                         title = "Дом",
                         place = homePlace,
+                        eta = homeEta,
                         onClick = {
-                            if (homePlace != null) onNavigateSaved(homePlace)
+                            if (homePlace != null) handleSelectSaved(homePlace)
                             else pickMode = PlacePickMode.SET_HOME
                         },
                         onEdit = { pickMode = PlacePickMode.SET_HOME },
@@ -233,8 +262,9 @@ fun PlaceSearchSheet(
                         icon = Icons.Rounded.Work,
                         title = "Работа",
                         place = workPlace,
+                        eta = workEta,
                         onClick = {
-                            if (workPlace != null) onNavigateSaved(workPlace)
+                            if (workPlace != null) handleSelectSaved(workPlace)
                             else pickMode = PlacePickMode.SET_WORK
                         },
                         onEdit = { pickMode = PlacePickMode.SET_WORK },
@@ -252,6 +282,7 @@ fun PlaceSearchSheet(
                         when (pickMode) {
                             PlacePickMode.SET_HOME -> "Введите адрес дома…"
                             PlacePickMode.SET_WORK -> "Введите адрес работы…"
+                            PlacePickMode.ADD_WAYPOINT -> "АЗС, кафе, магазин или адрес остановки…"
                             else -> "Адрес, дом или место…"
                         },
                         color = CarColors.TextSecondary,
@@ -293,7 +324,7 @@ fun PlaceSearchSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (pickMode == PlacePickMode.NAVIGATE) {
+            if (pickMode == PlacePickMode.NAVIGATE || pickMode == PlacePickMode.ADD_WAYPOINT) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -337,7 +368,7 @@ fun PlaceSearchSheet(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (favorites.isNotEmpty() && pickMode == PlacePickMode.NAVIGATE) {
+                        if (favorites.isNotEmpty() && (pickMode == PlacePickMode.NAVIGATE || pickMode == PlacePickMode.ADD_WAYPOINT)) {
                             item {
                                 Text(
                                     text = "Избранное",
@@ -355,7 +386,7 @@ fun PlaceSearchSheet(
                                     distanceMeters = dist,
                                     icon = Icons.Rounded.Star,
                                     isFavorite = true,
-                                    onClick = { onNavigateSaved(fav) },
+                                    onClick = { handleSelectSaved(fav) },
                                     onToggleFavorite = { onRemoveFavorite(fav.id) },
                                 )
                             }
@@ -389,10 +420,10 @@ fun PlaceSearchSheet(
                 results.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (pickMode == PlacePickMode.NAVIGATE) {
-                                "Введите адрес, выберите категорию выше или тапните точку на карте"
-                            } else {
-                                "Введите адрес или нажмите «Текущее место» сверху"
+                            text = when (pickMode) {
+                                PlacePickMode.NAVIGATE -> "Введите адрес, выберите категорию выше или тапните точку на карте"
+                                PlacePickMode.ADD_WAYPOINT -> "Введите адрес остановки или выберите категорию выше (АЗС, Кафе…)"
+                                else -> "Введите адрес или нажмите «Текущее место» сверху"
                             },
                             color = CarColors.TextSecondary,
                             fontSize = 15.sp,
@@ -429,11 +460,19 @@ private fun HomeWorkCard(
     icon: ImageVector,
     title: String,
     place: SavedPlace?,
+    eta: RouteSummaryEta?,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val trackColors = LocalTrackColors.current
+    val etaMin = eta?.let { (it.durationSeconds / 60).coerceAtLeast(1) }
+    val etaColor = when {
+        (eta?.trafficDelaySeconds ?: 0) >= 600 -> CarColors.OverspeedRed
+        (eta?.trafficDelaySeconds ?: 0) >= 300 -> CarColors.WarningAmber
+        else -> trackColors.accent
+    }
+
     Row(
         modifier = modifier
             .height(54.dp)
@@ -459,13 +498,32 @@ private fun HomeWorkCard(
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = CarColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = CarColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                if (etaMin != null) {
+                    Text(
+                        text = "$etaMin мин",
+                        color = etaColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(etaColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Text(
                 text = place?.name ?: "Задать адрес",
                 color = CarColors.TextSecondary,

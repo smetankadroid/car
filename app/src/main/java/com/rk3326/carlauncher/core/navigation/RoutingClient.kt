@@ -381,6 +381,7 @@ class RoutingClient(
         toLon: Double,
         destinationName: String,
         headingDeg: Float? = null,
+        waypoints: List<RouteWaypoint> = emptyList(),
     ): Result<List<NavigationRoute>> = withContext(Dispatchers.IO) {
         val ttKey = tomTomApiKey
         if (ttKey.isNotBlank()) {
@@ -392,6 +393,7 @@ class RoutingClient(
                 toLon = toLon,
                 destinationName = destinationName,
                 headingDeg = headingDeg,
+                waypoints = waypoints,
             ).getOrNull()
             if (!ttRoutes.isNullOrEmpty()) {
                 return@withContext Result.success(ttRoutes)
@@ -399,7 +401,7 @@ class RoutingClient(
         }
 
         val valhallaRoutes = runCatching {
-            queryValhallaRoutes(fromLat, fromLon, toLat, toLon, destinationName, headingDeg)
+            queryValhallaRoutes(fromLat, fromLon, toLat, toLon, destinationName, headingDeg, waypoints)
         }.getOrNull()
 
         if (!valhallaRoutes.isNullOrEmpty()) {
@@ -407,8 +409,43 @@ class RoutingClient(
         }
 
         runCatching {
-            queryOsrmRoutes(fromLat, fromLon, toLat, toLon, destinationName)
+            queryOsrmRoutes(fromLat, fromLon, toLat, toLon, destinationName, waypoints)
         }
+    }
+
+    suspend fun fetchRouteSummary(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+    ): RouteSummaryEta? = withContext(Dispatchers.IO) {
+        val ttKey = tomTomApiKey
+        if (ttKey.isNotBlank()) {
+            val tt = tomTomClient.fetchRouteSummary(ttKey, fromLat, fromLon, toLat, toLon)
+            if (tt != null) return@withContext tt
+        }
+        runCatching {
+            val fLon = String.format(Locale.US, "%.6f", fromLon)
+            val fLat = String.format(Locale.US, "%.6f", fromLat)
+            val tLon = String.format(Locale.US, "%.6f", toLon)
+            val tLat = String.format(Locale.US, "%.6f", toLat)
+            val url = "https://router.project-osrm.org/route/v1/driving/$fLon,$fLat;$tLon,$tLat?overview=false&steps=false"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                val route = json.decodeFromString<OsrmRouteResponse>(body).routes.firstOrNull() ?: return@use null
+                RouteSummaryEta(
+                    durationSeconds = route.duration.roundToInt().coerceAtLeast(0),
+                    distanceMeters = route.distance.roundToInt().coerceAtLeast(0),
+                    trafficDelaySeconds = 0,
+                )
+            }
+        }.getOrNull()
     }
 
     private fun queryValhallaRoutes(
@@ -418,6 +455,7 @@ class RoutingClient(
         toLon: Double,
         destinationName: String,
         headingDeg: Float?,
+        waypoints: List<RouteWaypoint>,
     ): List<NavigationRoute> {
         val origin = if (headingDeg != null) {
             ValhallaLocationDto(
@@ -429,10 +467,15 @@ class RoutingClient(
         } else {
             ValhallaLocationDto(lat = fromLat, lon = fromLon)
         }
+        val locations = buildList {
+            add(origin)
+            waypoints.forEach { add(ValhallaLocationDto(lat = it.lat, lon = it.lon)) }
+            add(ValhallaLocationDto(lat = toLat, lon = toLon))
+        }
         val payload = ValhallaRouteRequest(
-            locations = listOf(origin, ValhallaLocationDto(lat = toLat, lon = toLon)),
+            locations = locations,
             costing = "auto",
-            alternates = 2,
+            alternates = if (waypoints.isEmpty()) 2 else 0,
             directionsOptions = ValhallaDirectionsOptionsDto(language = "ru-RU", units = "km"),
         )
         val bodyJson = json.encodeToString(payload)
@@ -451,7 +494,7 @@ class RoutingClient(
                 parsed.alternates.forEach { alt -> alt.trip?.let { add(it) } }
             }
             val mapped = allTrips.mapNotNull { trip ->
-                parseValhallaTrip(trip, toLat, toLon, destinationName)
+                parseValhallaTrip(trip, toLat, toLon, destinationName, waypoints)
             }
             if (mapped.isEmpty()) error("Маршрут Valhalla не найден")
             return dedupAndSortRoutes(mapped)
@@ -463,31 +506,56 @@ class RoutingClient(
         toLat: Double,
         toLon: Double,
         destinationName: String,
+        waypoints: List<RouteWaypoint>,
     ): NavigationRoute? {
-        val leg = trip.legs.firstOrNull() ?: return null
-        val geometry = PolylineDecoder.decode(leg.shape, precision = 1e6)
+        if (trip.legs.isEmpty()) return null
+        val geometry = ArrayList<RoutePoint>()
+        val steps = ArrayList<RouteStep>()
+        val waypointVertexIndices = ArrayList<Int>()
+
+        trip.legs.forEachIndexed { legIdx, leg ->
+            val legGeom = PolylineDecoder.decode(leg.shape, precision = 1e6)
+            if (legGeom.isEmpty()) return@forEachIndexed
+            val vertexOffset = geometry.size
+            geometry.addAll(legGeom)
+            if (legIdx < trip.legs.lastIndex) {
+                waypointVertexIndices.add((geometry.size - 1).coerceAtLeast(0))
+            }
+            val isLastLeg = legIdx == trip.legs.lastIndex
+            leg.maneuvers.forEach { m ->
+                val rawPair = mapValhallaManeuver(m.type, m.roundaboutExitCount)
+                val (type, baseLabel) = if (!isLastLeg && m.type in 4..6) {
+                    ManeuverType.WAYPOINT to "Промежуточная точка"
+                } else {
+                    rawPair
+                }
+                val safeIdx = (vertexOffset + m.beginShapeIndex).coerceIn(0, geometry.lastIndex)
+                val pt = geometry[safeIdx]
+                val verbal = m.verbalPreTransitionInstruction?.trim().takeUnless { it.isNullOrEmpty() }
+                    ?: m.instruction?.trim().orEmpty()
+                steps.add(
+                    RouteStep(
+                        instructionRu = baseLabel,
+                        roadName = m.streetNames.firstOrNull()?.trim().orEmpty(),
+                        maneuver = type,
+                        distanceMeters = m.length * 1000.0,
+                        targetLat = pt.lat,
+                        targetLon = pt.lon,
+                        shapeIndex = safeIdx,
+                        verbalInstructionRu = verbal,
+                        roundaboutExit = m.roundaboutExitCount,
+                    ),
+                )
+            }
+        }
         if (geometry.size < 2) return null
 
-        val steps = leg.maneuvers.map { m ->
-            val (type, baseLabel) = mapValhallaManeuver(m.type, m.roundaboutExitCount)
-            val safeIdx = m.beginShapeIndex.coerceIn(0, geometry.lastIndex)
-            val pt = geometry[safeIdx]
-            val verbal = m.verbalPreTransitionInstruction?.trim().takeUnless { it.isNullOrEmpty() }
-                ?: m.instruction?.trim().orEmpty()
-            RouteStep(
-                instructionRu = baseLabel,
-                roadName = m.streetNames.firstOrNull()?.trim().orEmpty(),
-                maneuver = type,
-                distanceMeters = m.length * 1000.0,
-                targetLat = pt.lat,
-                targetLon = pt.lon,
-                shapeIndex = safeIdx,
-                verbalInstructionRu = verbal,
-                roundaboutExit = m.roundaboutExitCount,
-            )
-        }
-
         val summary = trip.summary ?: return null
+        val safeWpIndices = if (waypointVertexIndices.size == waypoints.size) {
+            waypointVertexIndices
+        } else {
+            waypoints.map { wp -> findNearestVertexIndex(geometry, wp.lat, wp.lon) }
+        }
         return NavigationRoute(
             destinationName = destinationName,
             destLat = toLat,
@@ -496,6 +564,8 @@ class RoutingClient(
             steps = steps,
             totalDistanceMeters = summary.length * 1000.0,
             totalDurationSeconds = summary.time,
+            waypoints = waypoints,
+            waypointVertexIndices = safeWpIndices,
         )
     }
 
@@ -505,13 +575,19 @@ class RoutingClient(
         toLat: Double,
         toLon: Double,
         destinationName: String,
+        waypoints: List<RouteWaypoint>,
     ): List<NavigationRoute> {
-        val fLon = String.format(Locale.US, "%.6f", fromLon)
-        val fLat = String.format(Locale.US, "%.6f", fromLat)
-        val tLon = String.format(Locale.US, "%.6f", toLon)
-        val tLat = String.format(Locale.US, "%.6f", toLat)
-        val url = "https://router.project-osrm.org/route/v1/driving/$fLon,$fLat;$tLon,$tLat" +
-            "?overview=full&geometries=geojson&steps=true&alternatives=true"
+        val stops = buildList {
+            add(fromLat to fromLon)
+            waypoints.forEach { add(it.lat to it.lon) }
+            add(toLat to toLon)
+        }
+        val coordsPath = stops.joinToString(";") { (lat, lon) ->
+            String.format(Locale.US, "%.6f,%.6f", lon, lat)
+        }
+        val altsParam = if (waypoints.isEmpty()) "true" else "false"
+        val url = "https://router.project-osrm.org/route/v1/driving/$coordsPath" +
+            "?overview=full&geometries=geojson&steps=true&alternatives=$altsParam"
 
         val request = Request.Builder()
             .url(url)
@@ -530,23 +606,33 @@ class RoutingClient(
                     .orEmpty()
                 if (geometry.size < 2) return@mapNotNull null
 
-                val steps = dto.legs.firstOrNull()?.steps?.mapNotNull { step ->
-                    val m = step.maneuver ?: return@mapNotNull null
-                    if (m.location.size < 2) return@mapNotNull null
-                    val (type, labelRu) = mapOsrmManeuver(m.type, m.modifier)
-                    val sLat = m.location[1]
-                    val sLon = m.location[0]
-                    val nearestIdx = findNearestVertexIndex(geometry, sLat, sLon)
-                    RouteStep(
-                        instructionRu = labelRu,
-                        roadName = step.name.trim(),
-                        maneuver = type,
-                        distanceMeters = step.distance,
-                        targetLat = sLat,
-                        targetLon = sLon,
-                        shapeIndex = nearestIdx,
-                    )
-                }.orEmpty()
+                val steps = dto.legs.flatMapIndexed { legIdx, leg ->
+                    val isLastLeg = legIdx == dto.legs.lastIndex
+                    leg.steps.mapNotNull { step ->
+                        val m = step.maneuver ?: return@mapNotNull null
+                        if (m.location.size < 2) return@mapNotNull null
+                        val rawPair = mapOsrmManeuver(m.type, m.modifier)
+                        val (type, labelRu) = if (!isLastLeg && m.type.equals("arrive", ignoreCase = true)) {
+                            ManeuverType.WAYPOINT to "Промежуточная точка"
+                        } else {
+                            rawPair
+                        }
+                        val sLat = m.location[1]
+                        val sLon = m.location[0]
+                        val nearestIdx = findNearestVertexIndex(geometry, sLat, sLon)
+                        RouteStep(
+                            instructionRu = labelRu,
+                            roadName = step.name.trim(),
+                            maneuver = type,
+                            distanceMeters = step.distance,
+                            targetLat = sLat,
+                            targetLon = sLon,
+                            shapeIndex = nearestIdx,
+                        )
+                    }
+                }
+
+                val wpIndices = waypoints.map { wp -> findNearestVertexIndex(geometry, wp.lat, wp.lon) }
 
                 NavigationRoute(
                     destinationName = destinationName,
@@ -556,6 +642,8 @@ class RoutingClient(
                     steps = steps,
                     totalDistanceMeters = dto.distance,
                     totalDurationSeconds = dto.duration,
+                    waypoints = waypoints,
+                    waypointVertexIndices = wpIndices,
                 )
             }
             if (routes.isEmpty()) error("Маршрут не найден")
@@ -588,11 +676,14 @@ class RoutingClient(
         return bestIdx
     }
 
-    suspend fun reverseGeocode(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+    suspend fun reverseGeocode(lat: Double, lon: Double): String? =
+        reverseGeocodeDetailed(lat, lon)?.fullAddress
+
+    suspend fun reverseGeocodeDetailed(lat: Double, lon: Double): ReverseGeocodeResult? = withContext(Dispatchers.IO) {
         val ttKey = tomTomApiKey
         if (ttKey.isNotBlank()) {
-            val ttAddr = tomTomClient.reverseGeocode(ttKey, lat, lon)
-            if (!ttAddr.isNullOrBlank()) return@withContext ttAddr
+            val ttRes = tomTomClient.reverseGeocodeDetailed(ttKey, lat, lon)
+            if (ttRes != null) return@withContext ttRes
         }
         runCatching {
             val url = "https://nominatim.openstreetmap.org/reverse".toHttpUrl().newBuilder()
@@ -613,7 +704,14 @@ class RoutingClient(
                 if (!response.isSuccessful) return@use null
                 val body = response.body?.string() ?: return@use null
                 val dto = json.decodeFromString<NominatimPlaceDto>(body)
-                formatShortAddress(dto.address, dto.name, dto.displayName)
+                val full = formatShortAddress(dto.address, dto.name, dto.displayName) ?: return@use null
+                val street = (dto.address?.road ?: dto.address?.pedestrian)?.trim()?.takeIf { it.isNotEmpty() }
+                val city = (dto.address?.city ?: dto.address?.town ?: dto.address?.village)?.trim()?.takeIf { it.isNotEmpty() }
+                ReverseGeocodeResult(
+                    streetName = street,
+                    fullAddress = full,
+                    city = city,
+                )
             }
         }.getOrNull()
     }

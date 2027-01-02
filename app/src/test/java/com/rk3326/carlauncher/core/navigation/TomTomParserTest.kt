@@ -264,4 +264,105 @@ class TomTomParserTest {
         assertNull(client.parseSnapSpeedLimitJson("""{"route":[]}"""))
         assertNull(client.parseSnapSpeedLimitJson(""))
     }
+
+    @Test
+    fun parseRoutesJson_extractsLanesAndMultiLegWaypoints() {
+        val json = """
+            {
+              "routes": [
+                {
+                  "summary": {
+                    "lengthInMeters": 3000,
+                    "travelTimeInSeconds": 300,
+                    "trafficDelayInSeconds": 0
+                  },
+                  "legs": [
+                    {
+                      "points": [
+                        {"latitude": 51.7600, "longitude": 55.1000},
+                        {"latitude": 51.7650, "longitude": 55.1000}
+                      ]
+                    },
+                    {
+                      "points": [
+                        {"latitude": 51.7650, "longitude": 55.1000},
+                        {"latitude": 51.7700, "longitude": 55.1000}
+                      ]
+                    }
+                  ],
+                  "sections": [
+                    {
+                      "startPointIndex": 1,
+                      "endPointIndex": 2,
+                      "sectionType": "LANES",
+                      "lanes": [
+                        {"directions": ["STRAIGHT"]},
+                        {"directions": ["STRAIGHT", "RIGHT"], "follow": "RIGHT"}
+                      ]
+                    }
+                  ],
+                  "guidance": {
+                    "instructions": [
+                      {
+                        "routeOffsetInMeters": 0,
+                        "pointIndex": 0,
+                        "maneuver": "DEPART",
+                        "street": "ул. Чкалова"
+                      },
+                      {
+                        "routeOffsetInMeters": 1000,
+                        "pointIndex": 1,
+                        "maneuver": "WAYPOINT_REACHED",
+                        "street": "ул. Чкалова"
+                      },
+                      {
+                        "routeOffsetInMeters": 3000,
+                        "pointIndex": 3,
+                        "maneuver": "ARRIVE"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val wp = RouteWaypoint("wp1", "АЗС", "", 51.7650, 55.1000)
+        val routes = client.parseRoutesJson(json, 51.7700, 55.1000, "Финиш", waypoints = listOf(wp))
+        assertEquals(1, routes.size)
+        val route = routes[0]
+        // Verbatim concatenation preserves all 4 vertices so indices stay aligned
+        assertEquals(4, route.geometry.size)
+        assertEquals(listOf(1), route.waypointVertexIndices)
+        assertEquals(ManeuverType.WAYPOINT, route.steps[1].maneuver)
+        assertEquals(1, route.laneSections.size)
+        val lanes = route.laneSections[0].lanes
+        assertEquals(2, lanes.size)
+        assertEquals(false, lanes[0].isRecommended)
+        assertEquals(true, lanes[1].isRecommended)
+        assertEquals(LaneDirection.RIGHT, lanes[1].followDirection)
+    }
+
+    @Test
+    fun parseReverseGeocodeDetailedJson_extractsStreetFullAddressAndCity() {
+        val json = """
+            {
+              "addresses": [
+                {
+                  "address": {
+                    "streetName": "проспект Победы",
+                    "streetNumber": "118",
+                    "municipality": "Оренбург",
+                    "freeformAddress": "проспект Победы, 118, Оренбург, Россия"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val detailed = client.parseReverseGeocodeDetailedJson(json)
+        assertNotNull(detailed)
+        assertEquals("проспект Победы", detailed!!.streetName)
+        assertEquals("проспект Победы, 118", detailed.fullAddress)
+        assertEquals("Оренбург", detailed.city)
+    }
 }

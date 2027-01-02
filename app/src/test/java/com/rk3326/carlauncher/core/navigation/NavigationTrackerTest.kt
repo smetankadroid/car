@@ -113,4 +113,58 @@ class NavigationTrackerTest {
         val noSections = NavigationTracker.evaluate(sampleRoute, carLat = 55.7560, carLon = 37.6100)
         assertEquals(null, noSections.state.currentSpeedLimitKmh)
     }
+
+    @Test
+    fun exposesActiveLanesAheadAndCurrentRoadName() {
+        val routeWithLanes = sampleRoute.copy(
+            laneSections = listOf(
+                LaneSection(
+                    startPointIndex = 1,
+                    endPointIndex = 1,
+                    lanes = listOf(
+                        LaneGuidanceItem(listOf(LaneDirection.STRAIGHT), followDirection = null),
+                        LaneGuidanceItem(listOf(LaneDirection.RIGHT), followDirection = LaneDirection.RIGHT),
+                    ),
+                ),
+            ),
+        )
+        // ~220 m before vertex 1 (inside 350 m lookahead window)
+        val approaching = NavigationTracker.evaluate(routeWithLanes, carLat = 55.7580, carLon = 37.6100)
+        assertEquals(2, approaching.state.activeLanes.size)
+        assertEquals(LaneDirection.RIGHT, approaching.state.activeLanes[1].followDirection)
+        assertEquals("Охотный ряд", approaching.state.currentRoadName)
+
+        // ~500 m before vertex 1 (outside 350 m lookahead window)
+        val far = NavigationTracker.evaluate(routeWithLanes, carLat = 55.7555, carLon = 37.6100)
+        assertTrue(far.state.activeLanes.isEmpty())
+    }
+
+    @Test
+    fun unvisitedWaypointPreventsPrematureArrivalOnRoundTrip() {
+        // Round-trip: start and end at same spot, waypoint 556 m north
+        val roundTrip = NavigationRoute(
+            destinationName = "Дом",
+            destLat = 55.7550,
+            destLon = 37.6100,
+            geometry = listOf(
+                RoutePoint(55.7550, 37.6100),
+                RoutePoint(55.7600, 37.6100), // waypoint (~556 m)
+                RoutePoint(55.7550, 37.6100), // back to start (~1112 m)
+            ),
+            steps = listOf(
+                RouteStep("Начало", "ул. А", ManeuverType.DEPART, 556.0, 55.7550, 37.6100, shapeIndex = 0),
+                RouteStep("Промежуточная точка", "АЗС", ManeuverType.WAYPOINT, 556.0, 55.7600, 37.6100, shapeIndex = 1),
+                RouteStep("Прибытие", "Дом", ManeuverType.ARRIVE, 0.0, 55.7550, 37.6100, shapeIndex = 2),
+            ),
+            totalDistanceMeters = 1112.0,
+            totalDurationSeconds = 120.0,
+            waypoints = listOf(RouteWaypoint("wp1", "АЗС", "", 55.7600, 37.6100)),
+            waypointVertexIndices = listOf(1),
+        )
+        val atStart = NavigationTracker.evaluate(roundTrip, carLat = 55.7551, carLon = 37.6100)
+        assertFalse(atStart.state.hasArrived)
+        assertEquals("АЗС", atStart.state.nextWaypoint?.name)
+        assertEquals(0, atStart.state.nextWaypointIndex)
+        assertTrue(atStart.state.distanceToNextWaypointMeters!! > 400)
+    }
 }

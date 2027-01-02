@@ -26,6 +26,12 @@ enum class MapStylePref(val labelRu: String, val isDay: Boolean) {
     DAY_OSM("Дневная OSM", true),
 }
 
+enum class DayNightMode(val labelRu: String) {
+    AUTO_SOLAR("По солнцу"),
+    NIGHT("Ночь"),
+    DAY("День"),
+}
+
 data class LauncherSettings(
     val yandexToken: String = "",
     val fullscreenImmersive: Boolean = true,
@@ -37,6 +43,12 @@ data class LauncherSettings(
     val brightnessLevel: Float = 0.85f,
     val mcuSoftwareDimEnabled: Boolean = true,
     val mapStyle: MapStylePref = MapStylePref.DARK_AUTO,
+    val dayNightMode: DayNightMode = DayNightMode.AUTO_SOLAR,
+    val dayMapStyle: MapStylePref = MapStylePref.DAY_VECTOR,
+    val nightMapStyle: MapStylePref = MapStylePref.DARK_AUTO,
+    val autoBrightnessSolar: Boolean = false,
+    val stockRadioPackage: String = "",
+    val customRadioMappingJson: String = "",
     val demoGpsEnabled: Boolean = false,
     val karaokeEnabled: Boolean = true,
     val recentDestinationsSerialized: String = "",
@@ -64,6 +76,12 @@ class LauncherPreferences(private val context: Context) {
         val BRIGHTNESS = floatPreferencesKey("brightness_level")
         val MCU_DIM = booleanPreferencesKey("mcu_software_dim_enabled")
         val MAP_STYLE = stringPreferencesKey("map_style")
+        val DAY_NIGHT_MODE = stringPreferencesKey("day_night_mode")
+        val DAY_MAP_STYLE = stringPreferencesKey("day_map_style")
+        val NIGHT_MAP_STYLE = stringPreferencesKey("night_map_style")
+        val AUTO_BRIGHTNESS_SOLAR = booleanPreferencesKey("auto_brightness_solar")
+        val STOCK_RADIO_PACKAGE = stringPreferencesKey("stock_radio_package")
+        val CUSTOM_RADIO_MAPPING_JSON = stringPreferencesKey("custom_radio_mapping_json")
         val DEMO_GPS = booleanPreferencesKey("demo_gps_enabled")
         val KARAOKE_ENABLED = booleanPreferencesKey("karaoke_enabled")
         val RECENT_DESTINATIONS = stringPreferencesKey("recent_destinations")
@@ -84,6 +102,23 @@ class LauncherPreferences(private val context: Context) {
             if (styleRaw != null) MapStylePref.valueOf(styleRaw) else MapStylePref.DARK_AUTO
         }.getOrDefault(MapStylePref.DARK_AUTO)
 
+        val dayNightRaw = prefs[Keys.DAY_NIGHT_MODE]
+        val dayNightMode = runCatching {
+            if (dayNightRaw != null) DayNightMode.valueOf(dayNightRaw) else DayNightMode.AUTO_SOLAR
+        }.getOrDefault(DayNightMode.AUTO_SOLAR)
+
+        val dayStyleRaw = prefs[Keys.DAY_MAP_STYLE]
+        val dayStyle = runCatching {
+            if (dayStyleRaw != null) MapStylePref.valueOf(dayStyleRaw)
+            else if (style.isDay) style else MapStylePref.DAY_VECTOR
+        }.getOrDefault(MapStylePref.DAY_VECTOR)
+
+        val nightStyleRaw = prefs[Keys.NIGHT_MAP_STYLE]
+        val nightStyle = runCatching {
+            if (nightStyleRaw != null) MapStylePref.valueOf(nightStyleRaw)
+            else if (!style.isDay) style else MapStylePref.DARK_AUTO
+        }.getOrDefault(MapStylePref.DARK_AUTO)
+
         LauncherSettings(
             yandexToken = prefs[Keys.YANDEX_TOKEN].orEmpty(),
             fullscreenImmersive = prefs[Keys.FULLSCREEN] ?: true,
@@ -95,6 +130,12 @@ class LauncherPreferences(private val context: Context) {
             brightnessLevel = (prefs[Keys.BRIGHTNESS] ?: 0.85f).coerceIn(0.05f, 1.0f),
             mcuSoftwareDimEnabled = prefs[Keys.MCU_DIM] ?: true,
             mapStyle = style,
+            dayNightMode = dayNightMode,
+            dayMapStyle = dayStyle,
+            nightMapStyle = nightStyle,
+            autoBrightnessSolar = prefs[Keys.AUTO_BRIGHTNESS_SOLAR] ?: false,
+            stockRadioPackage = prefs[Keys.STOCK_RADIO_PACKAGE].orEmpty(),
+            customRadioMappingJson = prefs[Keys.CUSTOM_RADIO_MAPPING_JSON].orEmpty(),
             demoGpsEnabled = prefs[Keys.DEMO_GPS] ?: false,
             karaokeEnabled = prefs[Keys.KARAOKE_ENABLED] ?: true,
             recentDestinationsSerialized = prefs[Keys.RECENT_DESTINATIONS].orEmpty(),
@@ -150,7 +191,44 @@ class LauncherPreferences(private val context: Context) {
     }
 
     suspend fun setMapStyle(style: MapStylePref) {
-        context.carLauncherDataStore.edit { it[Keys.MAP_STYLE] = style.name }
+        context.carLauncherDataStore.edit {
+            it[Keys.MAP_STYLE] = style.name
+            if (style.isDay) {
+                it[Keys.DAY_MAP_STYLE] = style.name
+            } else {
+                it[Keys.NIGHT_MAP_STYLE] = style.name
+            }
+        }
+    }
+
+    suspend fun setDayNightMode(mode: DayNightMode) {
+        context.carLauncherDataStore.edit { it[Keys.DAY_NIGHT_MODE] = mode.name }
+    }
+
+    suspend fun setDayMapStyle(style: MapStylePref) {
+        context.carLauncherDataStore.edit {
+            it[Keys.DAY_MAP_STYLE] = style.name
+            it[Keys.MAP_STYLE] = style.name
+        }
+    }
+
+    suspend fun setNightMapStyle(style: MapStylePref) {
+        context.carLauncherDataStore.edit {
+            it[Keys.NIGHT_MAP_STYLE] = style.name
+            it[Keys.MAP_STYLE] = style.name
+        }
+    }
+
+    suspend fun setAutoBrightnessSolar(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.AUTO_BRIGHTNESS_SOLAR] = enabled }
+    }
+
+    suspend fun setStockRadioPackage(packageName: String) {
+        context.carLauncherDataStore.edit { it[Keys.STOCK_RADIO_PACKAGE] = packageName.trim() }
+    }
+
+    suspend fun setCustomRadioMappingJson(json: String) {
+        context.carLauncherDataStore.edit { it[Keys.CUSTOM_RADIO_MAPPING_JSON] = json }
     }
 
     suspend fun setDemoGpsEnabled(enabled: Boolean) {

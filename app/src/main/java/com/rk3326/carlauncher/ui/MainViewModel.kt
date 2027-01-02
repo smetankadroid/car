@@ -27,8 +27,15 @@ import com.rk3326.carlauncher.core.navigation.NavigationTracker
 import com.rk3326.carlauncher.core.navigation.PickedMapPoint
 import com.rk3326.carlauncher.core.navigation.PlaceSearchResult
 import com.rk3326.carlauncher.core.navigation.RoutePreviewState
+import com.rk3326.carlauncher.core.navigation.RouteSummaryEta
+import com.rk3326.carlauncher.core.navigation.RouteWaypoint
 import com.rk3326.carlauncher.core.navigation.SavedPlace
 import com.rk3326.carlauncher.core.navigation.TomTomKeyState
+import com.rk3326.carlauncher.core.radio.CapturedBroadcastEvent
+import com.rk3326.carlauncher.core.radio.CustomRadioMapping
+import com.rk3326.carlauncher.core.radio.FmRadioBroadcastParser
+import com.rk3326.carlauncher.core.radio.FmRadioState
+import com.rk3326.carlauncher.core.radio.MediaSourceMode
 import com.rk3326.carlauncher.core.speedcam.ActiveSpeedcamAlert
 import com.rk3326.carlauncher.core.speedcam.DirectionType
 import com.rk3326.carlauncher.core.speedcam.GeoMath
@@ -38,10 +45,14 @@ import com.rk3326.carlauncher.core.speedcam.SpeedcamSoundEvent
 import com.rk3326.carlauncher.core.speedcam.SpeedcamType
 import com.rk3326.carlauncher.core.system.AppRepository
 import com.rk3326.carlauncher.core.system.ClockState
+import com.rk3326.carlauncher.core.system.DayNightMode
 import com.rk3326.carlauncher.core.system.InstalledApp
 import com.rk3326.carlauncher.core.system.LauncherSettings
 import com.rk3326.carlauncher.core.system.MapStylePref
 import com.rk3326.carlauncher.core.system.VolumeState
+import com.rk3326.carlauncher.core.weather.SolarCalculator
+import com.rk3326.carlauncher.core.weather.SolarTimes
+import com.rk3326.carlauncher.core.weather.WeatherSnapshot
 import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.core.yandex.DemoMusicCatalog
 import com.rk3326.carlauncher.core.yandex.PlaylistSummary
@@ -100,9 +111,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hasGpsFix: StateFlow<Boolean> = gpsTracker.hasGpsFix
     val speedcamInfo: StateFlow<SpeedcamDatasetInfo> = container.speedcamRepository.datasetInfo
     val offlineRegions: StateFlow<List<OfflineRegionInfo>> = container.offlineMapManager.regions
+    val weather: StateFlow<WeatherSnapshot?> = container.weatherRepository.weather
+    val isWeatherLoading: StateFlow<Boolean> = container.weatherRepository.isLoading
+    val fmRadioState: StateFlow<FmRadioState> = container.fmRadioController.state
+    val capturedRadioBroadcasts: StateFlow<List<CapturedBroadcastEvent>> = container.fmRadioController.capturedEvents
+    val activeExternalMediaSessions: StateFlow<List<String>> = container.fmRadioController.activeMediaSessions
 
     private val _settings = MutableStateFlow(LauncherSettings())
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
+
+    private val _solarTimes = MutableStateFlow(SolarTimes(sunriseMinutes = 480, sunsetMinutes = 1080, isDaytime = true))
+    val solarTimes: StateFlow<SolarTimes> = _solarTimes.asStateFlow()
+
+    private val _effectiveMapStyle = MutableStateFlow(MapStylePref.DARK_AUTO)
+    val effectiveMapStyle: StateFlow<MapStylePref> = _effectiveMapStyle.asStateFlow()
+
+    private val _activeMediaSource = MutableStateFlow(MediaSourceMode.YANDEX)
+    val activeMediaSource: StateFlow<MediaSourceMode> = _activeMediaSource.asStateFlow()
+
+    private val _customRadioMapping = MutableStateFlow(CustomRadioMapping())
+    val customRadioMapping: StateFlow<CustomRadioMapping> = _customRadioMapping.asStateFlow()
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -165,6 +193,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _workPlace = MutableStateFlow<SavedPlace?>(null)
     val workPlace: StateFlow<SavedPlace?> = _workPlace.asStateFlow()
 
+    private val _homeEta = MutableStateFlow<RouteSummaryEta?>(null)
+    val homeEta: StateFlow<RouteSummaryEta?> = _homeEta.asStateFlow()
+
+    private val _workEta = MutableStateFlow<RouteSummaryEta?>(null)
+    val workEta: StateFlow<RouteSummaryEta?> = _workEta.asStateFlow()
+
+    private val _currentStreetName = MutableStateFlow<String?>(null)
+    val currentStreetName: StateFlow<String?> = _currentStreetName.asStateFlow()
+
     private val _favoritePlaces = MutableStateFlow<List<SavedPlace>>(emptyList())
     val favoritePlaces: StateFlow<List<SavedPlace>> = _favoritePlaces.asStateFlow()
 
@@ -184,6 +221,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val tomtomKeyState: StateFlow<TomTomKeyState> = _tomtomKeyState.asStateFlow()
 
     private var activeRoute: NavigationRoute? = null
+    private var lastObservedWaypointIndex: Int? = null
     private var lastRerouteAttemptMs: Long = 0L
     private var lastSavedLocationLat: Double? = null
     private var lastSavedLocationLon: Double? = null
@@ -194,6 +232,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var prevGpsLat: Double? = null
     private var prevGpsLon: Double? = null
     private var prevGpsBearing: Float = 0f
+    private var lastSolarIsDaytime: Boolean? = null
+    private var lastEtaFetchMs: Long = 0L
+    private var lastEtaLat: Double? = null
+    private var lastEtaLon: Double? = null
+    private var lastStreetFetchMs: Long = 0L
+    private var lastStreetLat: Double? = null
+    private var lastStreetLon: Double? = null
 
     private val _playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
     val playlists: StateFlow<List<PlaylistSummary>> = _playlists.asStateFlow()
@@ -222,17 +267,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var trackSearchJob: Job? = null
     private var toastJob: Job? = null
     private var snapJob: Job? = null
+    private var etaJob: Job? = null
+    private var streetJob: Job? = null
+    private var weatherJob: Job? = null
     private var lastAppliedToken: String? = null
     private var lastAppliedTomTomKey: String? = null
 
     init {
         container.clockTicker.register()
         container.volumeController.register()
+        container.fmRadioController.register()
         appRepository.register()
         gpsTracker.startRealUpdates()
 
         observeSettings()
+        observeSolarDayNight()
         observeLocationAndSpeedcams()
+        observeAutoDetectStockRadio()
 
         // Start immediately with Demo Mode so karaoke & dynamic theme are ready before any network call
         val initialDemo = DemoMusicCatalog.tracks
@@ -248,6 +299,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _homePlace.value = parseSavedPlace(initial.homePlaceJson)
             _workPlace.value = parseSavedPlace(initial.workPlaceJson)
             _favoritePlaces.value = parseFavoritePlaces(initial.favoritePlacesJson)
+            val initialCustomRadio = parseCustomRadioMapping(initial.customRadioMappingJson)
+            _customRadioMapping.value = initialCustomRadio
+            container.fmRadioController.setStockRadioPackage(initial.stockRadioPackage)
+            container.fmRadioController.setCustomMapping(initialCustomRadio)
+
             if (initial.lastKnownLat != null && initial.lastKnownLon != null) {
                 lastSavedLocationLat = initial.lastKnownLat
                 lastSavedLocationLon = initial.lastKnownLon
@@ -268,8 +324,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 TomTomKeyState.NotConfigured
             }
+            _effectiveMapStyle.value = computeEffectiveMapStyle(initial, _solarTimes.value)
             _isSettingsLoaded.value = true
             container.offlineMapManager.refreshRegions()
+            maybeRefreshWeather(carLocation.value, force = false)
+            maybeRefreshSavedPlaceEtas(carLocation.value, force = true)
 
             lastAppliedToken = initial.yandexToken
             if (initial.yandexToken.isNotBlank()) {
@@ -280,11 +339,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             container.preferences.settingsFlow.collectLatest { updated ->
+                val prevHome = _homePlace.value
+                val prevWork = _workPlace.value
                 _settings.value = updated
                 _recentDestinations.value = parseRecentDestinations(updated.recentDestinationsSerialized)
-                _homePlace.value = parseSavedPlace(updated.homePlaceJson)
-                _workPlace.value = parseSavedPlace(updated.workPlaceJson)
+                val newHome = parseSavedPlace(updated.homePlaceJson)
+                val newWork = parseSavedPlace(updated.workPlaceJson)
+                _homePlace.value = newHome
+                _workPlace.value = newWork
                 _favoritePlaces.value = parseFavoritePlaces(updated.favoritePlacesJson)
+                _effectiveMapStyle.value = computeEffectiveMapStyle(updated, _solarTimes.value)
+
+                val mappedRadio = parseCustomRadioMapping(updated.customRadioMappingJson)
+                _customRadioMapping.value = mappedRadio
+                container.fmRadioController.setStockRadioPackage(updated.stockRadioPackage)
+                container.fmRadioController.setCustomMapping(mappedRadio)
+
+                if (newHome != prevHome || newWork != prevWork) {
+                    if (newHome == null) _homeEta.value = null
+                    if (newWork == null) _workEta.value = null
+                    maybeRefreshSavedPlaceEtas(carLocation.value, force = true)
+                }
+
                 gpsTracker.setDemoRouteEnabled(updated.demoGpsEnabled)
                 if (updated.tomtomApiKey != lastAppliedTomTomKey) {
                     lastAppliedTomTomKey = updated.tomtomApiKey
@@ -294,6 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         TomTomKeyState.Valid
                     }
+                    maybeRefreshSavedPlaceEtas(carLocation.value, force = true)
                 }
                 if (updated.yandexToken != lastAppliedToken) {
                     lastAppliedToken = updated.yandexToken
@@ -313,6 +390,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    private fun observeSolarDayNight() {
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(_settings, clockState, carLocation) { st, _, loc ->
+                Triple(st, loc.latitude, loc.longitude)
+            }.collectLatest { (st, lat, lon) ->
+                val solar = SolarCalculator.calculate(lat, lon, System.currentTimeMillis())
+                _solarTimes.value = solar
+                _effectiveMapStyle.value = computeEffectiveMapStyle(st, solar)
+
+                val prevDay = lastSolarIsDaytime
+                lastSolarIsDaytime = solar.isDaytime
+                if (prevDay != null && prevDay != solar.isDaytime &&
+                    st.autoBrightnessSolar && st.dayNightMode == DayNightMode.AUTO_SOLAR
+                ) {
+                    val targetBrightness = if (solar.isDaytime) 0.90f else 0.30f
+                    container.brightnessController.setState(
+                        level = targetBrightness,
+                        mcuDimEnabled = st.mcuSoftwareDimEnabled,
+                        window = null,
+                    )
+                    launch(Dispatchers.IO) {
+                        container.preferences.setBrightnessLevel(targetBrightness)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeAutoDetectStockRadio() {
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(apps, _settings) { installed, st -> installed to st.stockRadioPackage }
+                .collectLatest { (installed, configuredPkg) ->
+                    if (configuredPkg.isBlank() && installed.isNotEmpty()) {
+                        val detected = FmRadioBroadcastParser.detectStockRadioPackage(
+                            installed.map { it.packageName to it.label },
+                        )
+                        if (!detected.isNullOrBlank()) {
+                            container.fmRadioController.setStockRadioPackage(detected)
+                            container.preferences.setStockRadioPackage(detected)
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun computeEffectiveMapStyle(st: LauncherSettings, solar: SolarTimes): MapStylePref = when (st.dayNightMode) {
+        DayNightMode.DAY -> st.dayMapStyle
+        DayNightMode.NIGHT -> st.nightMapStyle
+        DayNightMode.AUTO_SOLAR -> if (solar.isDaytime) st.dayMapStyle else st.nightMapStyle
     }
 
     private fun observeLocationAndSpeedcams() {
@@ -339,9 +467,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
+                    // Throttled weather + Home/Work ETA refreshes
+                    maybeRefreshWeather(loc, force = false)
+
                     // Update active navigation guidance + Russian TTS voice prompts
                     val route = activeRoute
                     var routeProvidedLimit = false
+                    var routeProvidedStreet = false
                     if (route != null) {
                         val eval = NavigationTracker.evaluate(
                             route = route,
@@ -351,13 +483,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         if (eval.state.hasArrived) {
                             activeRoute = null
+                            lastObservedWaypointIndex = null
                             _activeNavigation.value = null
                             _currentRoadSpeedLimitKmh.value = null
                             gpsTracker.setDemoNavigationGeometry(null)
                             container.voiceNavigator.announceArrival()
                             showToast("Вы прибыли в пункт назначения")
                         } else {
+                            // Detect passing an intermediate waypoint
+                            val prevWpIdx = lastObservedWaypointIndex
+                            val currWpIdx = eval.state.nextWaypointIndex
+                            if (prevWpIdx != null && (currWpIdx == null || currWpIdx > prevWpIdx)) {
+                                container.voiceNavigator.announceWaypointPassed()
+                                showToast("Промежуточная точка пройдена")
+                            }
+                            lastObservedWaypointIndex = currWpIdx
+
                             _activeNavigation.value = eval.state
+                            if (!eval.state.currentRoadName.isNullOrBlank()) {
+                                _currentStreetName.value = eval.state.currentRoadName
+                                routeProvidedStreet = true
+                            }
                             if (eval.state.currentSpeedLimitKmh != null) {
                                 _currentRoadSpeedLimitKmh.value = eval.state.currentSpeedLimitKmh
                                 routeProvidedLimit = true
@@ -371,15 +517,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val now = System.currentTimeMillis()
                             if (eval.isOffRoute && !_isRouting.value && now - lastRerouteAttemptMs > 10_000L) {
                                 lastRerouteAttemptMs = now
+                                val remainingWps = if (currWpIdx != null) {
+                                    route.waypoints.drop(currWpIdx)
+                                } else {
+                                    emptyList()
+                                }
                                 buildRouteTo(
                                     lat = route.destLat,
                                     lon = route.destLon,
                                     label = route.destinationName,
                                     isReroute = true,
                                     headingDeg = if (loc.speedKmh >= 5) loc.bearingDeg else null,
+                                    waypoints = remainingWps,
                                 )
                             }
                         }
+                    } else {
+                        maybeRefreshSavedPlaceEtas(loc, force = false)
+                    }
+
+                    if (!routeProvidedStreet) {
+                        maybeUpdateCurrentStreet(loc)
                     }
 
                     if (!routeProvidedLimit) {
@@ -410,6 +568,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         container.voiceNavigator.announceSpeedcam(alert.camera.speedLimitKmh, alert.distanceMeters)
                     }
                 }
+        }
+    }
+
+    private fun maybeRefreshWeather(loc: CarLocation, force: Boolean) {
+        if (weatherJob?.isActive == true && !force) return
+        weatherJob = viewModelScope.launch {
+            container.weatherRepository.refreshIfNeeded(loc.latitude, loc.longitude, force = force)
+        }
+    }
+
+    fun refreshWeatherNow() {
+        maybeRefreshWeather(carLocation.value, force = true)
+    }
+
+    private fun maybeRefreshSavedPlaceEtas(loc: CarLocation, force: Boolean) {
+        val home = _homePlace.value
+        val work = _workPlace.value
+        if (home == null && work == null) return
+        if (activeRoute != null && !force) return
+        if (etaJob?.isActive == true && !force) return
+
+        val now = System.currentTimeMillis()
+        val moved = if (lastEtaLat != null && lastEtaLon != null) {
+            GeoMath.distanceMeters(lastEtaLat!!, lastEtaLon!!, loc.latitude, loc.longitude)
+        } else {
+            Double.MAX_VALUE
+        }
+        if (!force && lastEtaFetchMs != 0L && (now - lastEtaFetchMs) < 10L * 60L * 1000L && moved < 1500.0) {
+            return
+        }
+
+        lastEtaFetchMs = now
+        lastEtaLat = loc.latitude
+        lastEtaLon = loc.longitude
+        etaJob = viewModelScope.launch {
+            if (home != null) {
+                val dist = GeoMath.distanceMeters(loc.latitude, loc.longitude, home.lat, home.lon)
+                _homeEta.value = if (dist < 150.0) {
+                    null
+                } else {
+                    container.routingClient.fetchRouteSummary(loc.latitude, loc.longitude, home.lat, home.lon)
+                }
+            } else {
+                _homeEta.value = null
+            }
+            if (work != null) {
+                val dist = GeoMath.distanceMeters(loc.latitude, loc.longitude, work.lat, work.lon)
+                _workEta.value = if (dist < 150.0) {
+                    null
+                } else {
+                    container.routingClient.fetchRouteSummary(loc.latitude, loc.longitude, work.lat, work.lon)
+                }
+            } else {
+                _workEta.value = null
+            }
+        }
+    }
+
+    private fun maybeUpdateCurrentStreet(loc: CarLocation) {
+        if (loc.isDemo || streetJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (lastStreetFetchMs != 0L && now - lastStreetFetchMs < 15_000L) return
+        val moved = if (lastStreetLat != null && lastStreetLon != null) {
+            GeoMath.distanceMeters(lastStreetLat!!, lastStreetLon!!, loc.latitude, loc.longitude)
+        } else {
+            Double.MAX_VALUE
+        }
+        if (lastStreetFetchMs != 0L && moved < 120.0) return
+
+        lastStreetFetchMs = now
+        lastStreetLat = loc.latitude
+        lastStreetLon = loc.longitude
+        streetJob = viewModelScope.launch {
+            val res = container.routingClient.reverseGeocodeDetailed(loc.latitude, loc.longitude)
+            val label = res?.streetName?.takeIf { it.isNotBlank() } ?: res?.fullAddress?.takeIf { it.isNotBlank() }
+            if (label != null) {
+                _currentStreetName.value = label
+            }
         }
     }
 
@@ -493,8 +729,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         reverseGeocodeJob?.cancel()
         reverseGeocodeJob = viewModelScope.launch {
-            val resolved = container.routingClient.reverseGeocode(lat, lon)
-            val finalLabel = resolved ?: fallback
+            val resolved = container.routingClient.reverseGeocodeDetailed(lat, lon)
+            val finalLabel = resolved?.fullAddress ?: fallback
+            val finalSubtitle = resolved?.city?.takeIf { !finalLabel.contains(it, ignoreCase = true) }
+                ?: if (resolved != null) "" else fallback
             val current = _pickedPoint.value
             if (current != null && current.lat == lat && current.lon == lon) {
                 _pickedPoint.value = current.copy(label = finalLabel)
@@ -503,7 +741,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (preview != null && preview.destLat == lat && preview.destLon == lon) {
                 _routePreview.value = preview.copy(
                     destinationName = finalLabel,
-                    destinationSubtitle = if (resolved != null) fallback else "",
+                    destinationSubtitle = finalSubtitle,
                     routes = preview.routes.map { it.copy(destinationName = finalLabel) },
                 )
             }
@@ -514,6 +752,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reverseGeocodeJob?.cancel()
         _pickedPoint.value = PickedMapPoint(lat = place.lat, lon = place.lon, label = place.name)
         previewRoutesTo(lat = place.lat, lon = place.lon, label = place.name, subtitle = place.subtitle)
+    }
+
+    fun addWaypointToPreview(place: PlaceSearchResult) {
+        val preview = _routePreview.value ?: return
+        if (preview.waypoints.size >= 3) {
+            showToast("Максимум 3 промежуточные точки")
+            return
+        }
+        val wp = RouteWaypoint(
+            id = "wp_${System.currentTimeMillis()}",
+            name = place.name,
+            subtitle = place.subtitle,
+            lat = place.lat,
+            lon = place.lon,
+        )
+        val updatedWps = preview.waypoints + wp
+        previewRoutesTo(
+            lat = preview.destLat,
+            lon = preview.destLon,
+            label = preview.destinationName,
+            subtitle = preview.destinationSubtitle,
+            waypoints = updatedWps,
+        )
+        showToast("Добавлен заезд: ${wp.name}")
+    }
+
+    fun removeWaypointFromPreview(waypointId: String) {
+        val preview = _routePreview.value ?: return
+        val updatedWps = preview.waypoints.filterNot { it.id == waypointId }
+        previewRoutesTo(
+            lat = preview.destLat,
+            lon = preview.destLon,
+            label = preview.destinationName,
+            subtitle = preview.destinationSubtitle,
+            waypoints = updatedWps,
+        )
+    }
+
+    fun addWaypointToActiveNavigation(place: PlaceSearchResult) {
+        val route = activeRoute ?: return
+        val currWpIdx = _activeNavigation.value?.nextWaypointIndex
+        val remainingWps = if (currWpIdx != null) route.waypoints.drop(currWpIdx) else emptyList()
+        if (remainingWps.size >= 3) {
+            showToast("Максимум 3 промежуточные точки")
+            return
+        }
+        val wp = RouteWaypoint(
+            id = "wp_${System.currentTimeMillis()}",
+            name = place.name,
+            subtitle = place.subtitle,
+            lat = place.lat,
+            lon = place.lon,
+        )
+        val loc = carLocation.value
+        val updatedWps = remainingWps + wp
+        buildRouteTo(
+            lat = route.destLat,
+            lon = route.destLon,
+            label = route.destinationName,
+            isReroute = false,
+            headingDeg = if (loc.speedKmh >= 5) loc.bearingDeg else null,
+            waypoints = updatedWps,
+            silentStartAnnouncement = true,
+        )
+        container.voiceNavigator.announceWaypointAdded(wp.name)
+        showToast("Добавлен заезд: ${wp.name}")
+    }
+
+    fun removeNextWaypointFromActiveNavigation() {
+        val route = activeRoute ?: return
+        val currWpIdx = _activeNavigation.value?.nextWaypointIndex ?: return
+        val remainingWps = route.waypoints.drop(currWpIdx + 1)
+        val loc = carLocation.value
+        buildRouteTo(
+            lat = route.destLat,
+            lon = route.destLon,
+            label = route.destinationName,
+            isReroute = false,
+            headingDeg = if (loc.speedKmh >= 5) loc.bearingDeg else null,
+            waypoints = remainingWps,
+            silentStartAnnouncement = true,
+        )
+        showToast("Остановка удалена из маршрута")
     }
 
     fun selectPreviewRoute(index: Int) {
@@ -530,6 +851,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         reverseGeocodeJob?.cancel()
         activeRoute = route
+        lastObservedWaypointIndex = if (route.waypoints.isNotEmpty()) 0 else null
         _routePreview.value = null
         _pickedPoint.value = null
         _isPreviewLoading.value = false
@@ -549,6 +871,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val eval = NavigationTracker.evaluate(route, loc.latitude, loc.longitude, isRerouting = false)
         _activeNavigation.value = eval.state
+        lastObservedWaypointIndex = eval.state.nextWaypointIndex
+        if (!eval.state.currentRoadName.isNullOrBlank()) {
+            _currentStreetName.value = eval.state.currentRoadName
+        }
         if (eval.state.currentSpeedLimitKmh != null) {
             _currentRoadSpeedLimitKmh.value = eval.state.currentSpeedLimitKmh
         }
@@ -579,6 +905,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         routeJob?.cancel()
         reverseGeocodeJob?.cancel()
         activeRoute = null
+        lastObservedWaypointIndex = null
         _activeNavigation.value = null
         _routePreview.value = null
         _pickedPoint.value = null
@@ -620,7 +947,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun previewRoutesTo(lat: Double, lon: Double, label: String, subtitle: String) {
+    private fun previewRoutesTo(
+        lat: Double,
+        lon: Double,
+        label: String,
+        subtitle: String,
+        waypoints: List<RouteWaypoint> = emptyList(),
+    ) {
         val loc = carLocation.value
         routeJob?.cancel()
         _isPreviewLoading.value = true
@@ -631,6 +964,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             destLon = lon,
             routes = emptyList(),
             selectedIndex = 0,
+            waypoints = waypoints,
         )
         routeJob = viewModelScope.launch {
             val heading = if (loc.speedKmh >= 5) loc.bearingDeg else null
@@ -641,10 +975,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toLon = lon,
                 destinationName = label,
                 headingDeg = heading,
+                waypoints = waypoints,
             ).fold(
                 onSuccess = { routes ->
                     val current = _routePreview.value
-                    if (current != null && current.destLat == lat && current.destLon == lon) {
+                    if (current != null && current.destLat == lat && current.destLon == lon &&
+                        current.waypoints == waypoints
+                    ) {
                         _routePreview.value = current.copy(
                             routes = routes.map { it.copy(destinationName = current.destinationName) },
                             selectedIndex = 0,
@@ -653,9 +990,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 onFailure = { err ->
                     val current = _routePreview.value
-                    if (current != null && current.destLat == lat && current.destLon == lon) {
-                        _routePreview.value = null
-                        _pickedPoint.value = null
+                    if (current != null && current.destLat == lat && current.destLon == lon &&
+                        current.waypoints == waypoints
+                    ) {
+                        if (waypoints.isEmpty()) {
+                            _routePreview.value = null
+                            _pickedPoint.value = null
+                        }
                     }
                     showToast("Не удалось построить маршрут: ${err.message}")
                 },
@@ -670,6 +1011,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         label: String,
         isReroute: Boolean,
         headingDeg: Float? = null,
+        waypoints: List<RouteWaypoint> = emptyList(),
+        silentStartAnnouncement: Boolean = false,
     ) {
         val loc = carLocation.value
         routeJob?.cancel()
@@ -682,18 +1025,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toLon = lon,
                 destinationName = label,
                 headingDeg = headingDeg,
+                waypoints = waypoints,
             ).fold(
                 onSuccess = { routes ->
                     val route = routes.first()
                     activeRoute = route
                     val eval = NavigationTracker.evaluate(route, loc.latitude, loc.longitude, isRerouting = false)
+                    lastObservedWaypointIndex = eval.state.nextWaypointIndex
                     _activeNavigation.value = eval.state
                     if (_settings.value.demoGpsEnabled) {
                         gpsTracker.setDemoNavigationGeometry(route.geometry)
                     }
                     if (isReroute) {
                         container.voiceNavigator.announceRerouted()
-                    } else {
+                    } else if (!silentStartAnnouncement) {
                         _navCameraPulse.value += 1
                         container.voiceNavigator.announceRouteStart(
                             route.totalDistanceMeters,
@@ -729,6 +1074,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPermissions() {
         _permissionRefreshTick.value += 1
+        container.fmRadioController.refreshMediaSessions()
     }
 
     fun onLocationPermissionGranted() {
@@ -767,11 +1113,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadTrackAtIndex(startIndex.coerceIn(0, tracks.lastIndex), autoPlay = true)
     }
 
-    fun togglePlayPause() = audioController.togglePlayPause()
+    fun selectMediaSource(mode: MediaSourceMode) {
+        if (_activeMediaSource.value == mode) return
+        _activeMediaSource.value = mode
+        if (mode == MediaSourceMode.FM_RADIO) {
+            audioController.pause()
+            container.fmRadioController.refreshMediaSessions()
+        } else {
+            container.fmRadioController.muteOrPause()
+            audioController.play()
+        }
+    }
+
+    fun togglePlayPause() {
+        if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
+            container.fmRadioController.togglePlayPause()
+        } else {
+            audioController.togglePlayPause()
+        }
+    }
+
+    fun playActiveSource() {
+        if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
+            if (container.fmRadioController.state.value.isMuted) {
+                container.fmRadioController.togglePlayPause()
+            }
+        } else {
+            audioController.play()
+        }
+    }
+
+    fun pauseActiveSource() {
+        if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
+            container.fmRadioController.muteOrPause()
+        } else {
+            audioController.pause()
+        }
+    }
+
+    fun fmNextStation() = container.fmRadioController.nextStation()
+    fun fmPreviousStation() = container.fmRadioController.previousStation()
+
+    fun openStockRadioApp() {
+        val ok = container.fmRadioController.openStockRadioApp()
+        if (!ok) {
+            showToast("Выберите приложение FM-радио в настройках")
+        }
+    }
+
+    fun refreshRadioSessions() = container.fmRadioController.refreshMediaSessions()
+    fun clearCapturedRadioBroadcasts() = container.fmRadioController.clearCapturedEvents()
+    fun simulateTestRadioBroadcast() = container.fmRadioController.simulateTestBroadcast()
 
     fun seekTo(positionMs: Long) = audioController.seekTo(positionMs)
 
     fun nextTrack(fromUser: Boolean) {
+        if (_activeMediaSource.value == MediaSourceMode.FM_RADIO && fromUser) {
+            container.fmRadioController.nextStation()
+            return
+        }
         val current = _currentTrack.value
         val playedSec = playbackState.value.positionMs / 1000.0
         if (current != null && !current.isDemo && currentBatchId != null) {
@@ -800,6 +1200,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previousTrack() {
+        if (_activeMediaSource.value == MediaSourceMode.FM_RADIO) {
+            container.fmRadioController.previousStation()
+            return
+        }
         if (playbackState.value.positionMs > 4_000L) {
             audioController.seekTo(0L)
             return
@@ -1223,6 +1627,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { container.preferences.setMapStyle(style) }
     }
 
+    fun setDayNightMode(mode: DayNightMode) {
+        viewModelScope.launch { container.preferences.setDayNightMode(mode) }
+    }
+
+    fun setDayMapStyle(style: MapStylePref) {
+        viewModelScope.launch { container.preferences.setDayMapStyle(style) }
+    }
+
+    fun setNightMapStyle(style: MapStylePref) {
+        viewModelScope.launch { container.preferences.setNightMapStyle(style) }
+    }
+
+    fun setAutoBrightnessSolar(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAutoBrightnessSolar(enabled) }
+    }
+
+    fun setStockRadioPackage(packageName: String) {
+        container.fmRadioController.setStockRadioPackage(packageName)
+        viewModelScope.launch {
+            container.preferences.setStockRadioPackage(packageName)
+            showToast(if (packageName.isBlank()) "Пакет радио сброшен" else "Радио выбрано: $packageName")
+        }
+    }
+
+    fun saveCustomRadioMapping(mapping: CustomRadioMapping) {
+        _customRadioMapping.value = mapping
+        container.fmRadioController.setCustomMapping(mapping)
+        viewModelScope.launch {
+            container.preferences.setCustomRadioMappingJson(json.encodeToString(mapping))
+            showToast("Настройки broadcast'ов радио сохранены")
+        }
+    }
+
+    private fun parseCustomRadioMapping(raw: String): CustomRadioMapping {
+        if (raw.isBlank()) return CustomRadioMapping()
+        return runCatching { json.decodeFromString<CustomRadioMapping>(raw) }.getOrDefault(CustomRadioMapping())
+    }
+
     fun setDemoGpsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferences.setDemoGpsEnabled(enabled)
@@ -1303,6 +1745,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         container.clockTicker.unregister()
         container.volumeController.unregister()
+        container.fmRadioController.unregister()
         appRepository.unregister()
         gpsTracker.release()
         audioController.release()

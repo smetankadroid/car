@@ -7,6 +7,7 @@ import com.rk3326.carlauncher.core.lyrics.LyricsRepository
 import com.rk3326.carlauncher.core.map.OfflineMapManager
 import com.rk3326.carlauncher.core.navigation.RoutingClient
 import com.rk3326.carlauncher.core.navigation.VoiceNavigator
+import com.rk3326.carlauncher.core.radio.FmRadioController
 import com.rk3326.carlauncher.core.speedcam.SpeedcamAlertEngine
 import com.rk3326.carlauncher.core.speedcam.SpeedcamRepository
 import com.rk3326.carlauncher.core.speedcam.SpeedcamSoundPlayer
@@ -14,6 +15,7 @@ import com.rk3326.carlauncher.core.system.BrightnessController
 import com.rk3326.carlauncher.core.system.ClockTicker
 import com.rk3326.carlauncher.core.system.LauncherPreferences
 import com.rk3326.carlauncher.core.system.VolumeController
+import com.rk3326.carlauncher.core.weather.WeatherRepository
 import com.rk3326.carlauncher.core.yandex.MusicRepository
 import com.rk3326.carlauncher.core.yandex.YandexMusicApiClient
 import com.rk3326.carlauncher.core.yandex.YandexMusicRepository
@@ -44,6 +46,9 @@ class AppContainer(app: Application) {
     val routingClient = RoutingClient(httpClient)
     val voiceNavigator = VoiceNavigator(app)
     val offlineMapManager = OfflineMapManager(app)
+
+    val weatherRepository = WeatherRepository(app, httpClient)
+    val fmRadioController = FmRadioController(app)
 
     val speedcamRepository = SpeedcamRepository(app)
     val speedcamAlertEngine = SpeedcamAlertEngine()

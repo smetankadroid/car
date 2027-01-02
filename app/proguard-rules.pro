@@ -19,6 +19,8 @@
 -keep class com.rk3326.carlauncher.core.yandex.dto.** { *; }
 -keep class com.rk3326.carlauncher.core.lyrics.dto.** { *; }
 -keep class com.rk3326.carlauncher.core.navigation.** { *; }
+-keep class com.rk3326.carlauncher.core.weather.** { *; }
+-keep class com.rk3326.carlauncher.core.radio.** { *; }
 
 # MapLibre Native SDK & GeoJSON
 -keep class org.maplibre.** { *; }

@@ -115,6 +115,19 @@ class VoiceNavigator(context: Context) {
         speak("Вы прибыли в пункт назначения.")
     }
 
+    fun announceWaypointAdded(name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty() && !clean.startsWith("Определение")) {
+            speak("Добавлена промежуточная точка.")
+        } else {
+            speak("Добавлена остановка по пути.")
+        }
+    }
+
+    fun announceWaypointPassed() {
+        speak("Промежуточная точка пройдена.")
+    }
+
     fun announceSpeedcam(speedLimitKmh: Int, distanceMeters: Int) {
         if (speedLimitKmh <= 0) return
         val rounded = ((distanceMeters + 25) / 50) * 50

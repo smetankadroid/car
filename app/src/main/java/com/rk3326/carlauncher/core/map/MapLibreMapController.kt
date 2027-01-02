@@ -80,6 +80,7 @@ class MapLibreMapController(
     private var lastPrimaryRoute: List<RoutePoint>? = null
     private var lastAltRoutes: List<List<RoutePoint>> = emptyList()
     private var lastRouteDestination: RoutePoint? = null
+    private var lastRouteWaypoints: List<RoutePoint> = emptyList()
     private var lastPickedPoint: PickedMapPoint? = null
     private var lastPreviewRoutes: List<NavigationRoute> = emptyList()
     private var lastPreviewSelectedIndex: Int = 0
@@ -278,10 +279,12 @@ class MapLibreMapController(
         primaryRoute: List<RoutePoint>?,
         alternativeRoutes: List<List<RoutePoint>>,
         destination: RoutePoint?,
+        waypoints: List<RoutePoint>,
     ) {
         lastPrimaryRoute = primaryRoute
         lastAltRoutes = alternativeRoutes
         lastRouteDestination = destination
+        lastRouteWaypoints = waypoints
         if (!styleLoaded) return
         val style = map?.style ?: return
 
@@ -304,7 +307,28 @@ class MapLibreMapController(
                 routeSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
             }
         }
+        renderWaypoints(style)
         renderDestinationPin(style)
+    }
+
+    private fun renderWaypoints(style: Style) {
+        val source = style.getSourceAs<GeoJsonSource>(WAYPOINTS_SOURCE_ID) ?: return
+        val wps = lastRouteWaypoints
+        if (wps.isEmpty()) {
+            source.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            return
+        }
+        val features = ArrayList<Feature>(wps.size)
+        wps.forEachIndexed { idx, wp ->
+            val iconId = "wp_pin_${idx + 1}"
+            if (style.getImage(iconId) == null) {
+                style.addImage(iconId, createWaypointPinBitmap(idx + 1))
+            }
+            val feature = Feature.fromGeometry(Point.fromLngLat(wp.lon, wp.lat))
+            feature.addStringProperty("icon", iconId)
+            features.add(feature)
+        }
+        source.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
     override fun updatePreviewRouteBadges(routes: List<NavigationRoute>, selectedIndex: Int) {
@@ -436,6 +460,9 @@ class MapLibreMapController(
         for (route in routes) {
             for (pt in route.geometry) {
                 addPoint(pt.lat, pt.lon)
+            }
+            for (wp in route.waypoints) {
+                addPoint(wp.lat, wp.lon)
             }
             addPoint(route.destLat, route.destLon)
         }
@@ -822,6 +849,17 @@ class MapLibreMapController(
                 ),
             )
 
+            // Numbered intermediate waypoint pins beneath destination pin
+            style.addSource(GeoJsonSource(WAYPOINTS_SOURCE_ID))
+            style.addLayer(
+                SymbolLayer(WAYPOINTS_LAYER_ID, WAYPOINTS_SOURCE_ID).withProperties(
+                    PropertyFactory.iconImage(Expression.get("icon")),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(1.0f),
+                ),
+            )
+
             // Destination / picked pin
             style.addSource(GeoJsonSource(DEST_SOURCE_ID))
             style.addLayer(
@@ -863,7 +901,7 @@ class MapLibreMapController(
             resetCameraCache()
             lastCarLocation?.let { updateCarLocation(it, animate = false) }
             updateVisibleSpeedcams(lastSpeedcams)
-            updateRoutes(lastPrimaryRoute, lastAltRoutes, lastRouteDestination)
+            updateRoutes(lastPrimaryRoute, lastAltRoutes, lastRouteDestination, lastRouteWaypoints)
             updatePreviewRouteBadges(lastPreviewRoutes, lastPreviewSelectedIndex)
             updatePickedPoint(lastPickedPoint)
         }
@@ -1018,6 +1056,39 @@ class MapLibreMapController(
         return bmp
     }
 
+    private fun createWaypointPinBitmap(number: Int): Bitmap {
+        val d = context.resources.displayMetrics.density
+        val size = (28f * d).toInt().coerceAtLeast(36)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val radius = size / 2f - 2f * d
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(245, 166, 35)
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, radius, fillPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f * d
+        }
+        canvas.drawCircle(cx, cy, radius, borderPaint)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(18, 20, 26)
+            textSize = 13f * d
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(number.toString(), cx, baseline, textPaint)
+        return bmp
+    }
+
     companion object {
         private const val DEFAULT_ZOOM = 15.2
         private const val NAV_ZOOM = 16.8
@@ -1035,6 +1106,8 @@ class MapLibreMapController(
         private const val ROUTE_LINE_LAYER_ID = "route-line-layer"
         private const val ROUTE_LABELS_SOURCE_ID = "route-labels-source"
         private const val ROUTE_LABELS_LAYER_ID = "route-labels-layer"
+        private const val WAYPOINTS_SOURCE_ID = "waypoints-source"
+        private const val WAYPOINTS_LAYER_ID = "waypoints-layer"
         private const val DEST_SOURCE_ID = "dest-source"
         private const val DEST_LAYER_ID = "dest-layer"
         private const val DEST_PIN_ICON_ID = "dest-pin-icon"
@@ -1043,7 +1116,7 @@ class MapLibreMapController(
         private const val CAR_ICON_ID = "car-icon"
         private const val SPEEDCAM_SOURCE_ID = "speedcam-source"
         private const val SPEEDCAM_LAYER_ID = "speedcam-layer"
-        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.6 (Android; MapLibre)"
+        private const val MAP_USER_AGENT = "CarLauncherRK3326/1.7 (Android; MapLibre)"
         const val OPENFREEMAP_DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
         const val OPENFREEMAP_DAY_STYLE_URL = "https://tiles.openfreemap.org/styles/bright"
 

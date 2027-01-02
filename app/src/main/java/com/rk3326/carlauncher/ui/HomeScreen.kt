@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rk3326.carlauncher.core.radio.MediaSourceMode
 import com.rk3326.carlauncher.core.system.PermissionHelper
 import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.ui.components.KaraokeMusicCard
@@ -44,8 +45,10 @@ import com.rk3326.carlauncher.ui.overlays.LibrarySheet
 import com.rk3326.carlauncher.ui.overlays.OfflineMapsSheet
 import com.rk3326.carlauncher.ui.overlays.OnboardingWizard
 import com.rk3326.carlauncher.ui.overlays.PlaceSearchSheet
+import com.rk3326.carlauncher.ui.overlays.RadioDiagnosticsDialog
 import com.rk3326.carlauncher.ui.overlays.SettingsDialog
 import com.rk3326.carlauncher.ui.overlays.TOMTOM_DEV_PORTAL_URL
+import com.rk3326.carlauncher.ui.overlays.WeatherPopup
 import com.rk3326.carlauncher.ui.theme.CarColors
 
 @Composable
@@ -59,11 +62,21 @@ fun HomeScreen(
     val activity = context as? Activity
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val effectiveMapStyle by viewModel.effectiveMapStyle.collectAsStateWithLifecycle()
+    val solarTimes by viewModel.solarTimes.collectAsStateWithLifecycle()
+    val weather by viewModel.weather.collectAsStateWithLifecycle()
+    val isWeatherLoading by viewModel.isWeatherLoading.collectAsStateWithLifecycle()
     val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val tomtomKeyState by viewModel.tomtomKeyState.collectAsStateWithLifecycle()
     val brightnessLevel by viewModel.brightnessLevel.collectAsStateWithLifecycle()
     val dimOverlayAlpha by viewModel.dimOverlayAlpha.collectAsStateWithLifecycle()
     val mcuDimEnabled by viewModel.mcuDimEnabled.collectAsStateWithLifecycle()
+
+    val activeMediaSource by viewModel.activeMediaSource.collectAsStateWithLifecycle()
+    val fmRadioState by viewModel.fmRadioState.collectAsStateWithLifecycle()
+    val capturedRadioBroadcasts by viewModel.capturedRadioBroadcasts.collectAsStateWithLifecycle()
+    val activeExternalMediaSessions by viewModel.activeExternalMediaSessions.collectAsStateWithLifecycle()
+    val customRadioMapping by viewModel.customRadioMapping.collectAsStateWithLifecycle()
 
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -77,6 +90,7 @@ fun HomeScreen(
     val activeAlert by viewModel.activeAlert.collectAsStateWithLifecycle()
     val speedcamInfo by viewModel.speedcamInfo.collectAsStateWithLifecycle()
     val currentRoadSpeedLimitKmh by viewModel.currentRoadSpeedLimitKmh.collectAsStateWithLifecycle()
+    val currentStreetName by viewModel.currentStreetName.collectAsStateWithLifecycle()
     val offlineRegions by viewModel.offlineRegions.collectAsStateWithLifecycle()
 
     val pickedPoint by viewModel.pickedPoint.collectAsStateWithLifecycle()
@@ -91,6 +105,8 @@ fun HomeScreen(
     val recentDestinations by viewModel.recentDestinations.collectAsStateWithLifecycle()
     val homePlace by viewModel.homePlace.collectAsStateWithLifecycle()
     val workPlace by viewModel.workPlace.collectAsStateWithLifecycle()
+    val homeEta by viewModel.homeEta.collectAsStateWithLifecycle()
+    val workEta by viewModel.workEta.collectAsStateWithLifecycle()
     val favoritePlaces by viewModel.favoritePlaces.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
 
@@ -107,6 +123,9 @@ fun HomeScreen(
     val hasNotificationPermission = remember(permTick) {
         PermissionHelper.hasNotificationPermission(context)
     }
+    val hasNotificationListener = remember(permTick) {
+        PermissionHelper.hasNotificationListenerAccess(context)
+    }
     val hasWriteSettings = remember(permTick) {
         PermissionHelper.hasWriteSettingsPermission(context)
     }
@@ -115,22 +134,37 @@ fun HomeScreen(
     }
 
     var showBrightness by remember { mutableStateOf(false) }
+    var showWeather by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showRadioDiagnostics by remember { mutableStateOf(false) }
     var showPlaceSearch by remember { mutableStateOf(false) }
+    var searchForWaypoint by remember { mutableStateOf(false) }
     var showOfflineMaps by remember { mutableStateOf(false) }
     var forceShowOnboarding by remember { mutableStateOf(false) }
 
     val showOnboarding = isSettingsLoaded && (!settings.onboardingCompleted || forceShowOnboarding)
+    val isFmMode = activeMediaSource == MediaSourceMode.FM_RADIO
+    val activeIsPlaying = if (isFmMode) !fmRadioState.isMuted && fmRadioState.isActive else playbackState.isPlaying
 
-    BackHandler(enabled = !showOnboarding && (showBrightness || showApps || showLibrary || showSettings || showPlaceSearch || showOfflineMaps)) {
+    BackHandler(
+        enabled = !showOnboarding && (
+            showBrightness || showWeather || showApps || showLibrary ||
+                showSettings || showRadioDiagnostics || showPlaceSearch || showOfflineMaps
+            ),
+    ) {
         when {
+            showRadioDiagnostics -> showRadioDiagnostics = false
             showOfflineMaps -> showOfflineMaps = false
             showSettings -> showSettings = false
-            showPlaceSearch -> showPlaceSearch = false
+            showPlaceSearch -> {
+                showPlaceSearch = false
+                searchForWaypoint = false
+            }
             showLibrary -> showLibrary = false
             showApps -> showApps = false
+            showWeather -> showWeather = false
             showBrightness -> showBrightness = false
         }
     }
@@ -157,13 +191,17 @@ fun HomeScreen(
         ) {
             LeftRail(
                 clockFlow = viewModel.clockState,
+                weather = weather,
                 brightnessLevel = brightnessLevel,
-                isPlaying = playbackState.isPlaying,
+                isPlaying = activeIsPlaying,
                 isLiked = isLiked,
+                isFmMode = isFmMode,
+                onOpenWeather = { showWeather = true },
                 onPrevious = { viewModel.previousTrack() },
                 onPlayPause = { viewModel.togglePlayPause() },
                 onNext = { viewModel.nextTrack(fromUser = true) },
                 onToggleLike = { viewModel.toggleLikeCurrent() },
+                onOpenStockRadio = { viewModel.openStockRadioApp() },
                 onOpenBrightness = { showBrightness = true },
                 onOpenApps = { showApps = true },
                 modifier = Modifier.weight(railWeight),
@@ -187,9 +225,12 @@ fun HomeScreen(
                 tomtomApiKey = settings.tomtomApiKey,
                 trafficEnabled = settings.trafficLayerEnabled,
                 incidentsEnabled = settings.incidentsLayerEnabled,
-                mapStyle = settings.mapStyle,
+                mapStyle = effectiveMapStyle,
                 homePlace = homePlace,
                 workPlace = workPlace,
+                homeEta = homeEta,
+                workEta = workEta,
+                currentStreetName = currentStreetName,
                 favoritePlaces = favoritePlaces,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onMapTap = { lat, lon -> viewModel.onMapTapped(lat, lon) },
@@ -200,7 +241,16 @@ fun HomeScreen(
                 onToggleVoiceMute = { viewModel.toggleVoiceMute() },
                 onRequestOverview = { viewModel.requestRouteOverview() },
                 onToggleTraffic = { viewModel.toggleTrafficLayer() },
-                onOpenSearch = { showPlaceSearch = true },
+                onOpenSearch = {
+                    searchForWaypoint = false
+                    showPlaceSearch = true
+                },
+                onAddWaypointClick = {
+                    searchForWaypoint = true
+                    showPlaceSearch = true
+                },
+                onRemovePreviewWaypoint = { id -> viewModel.removeWaypointFromPreview(id) },
+                onRemoveNextActiveWaypoint = { viewModel.removeNextWaypointFromActiveNavigation() },
                 onNavigateSavedPlace = { place -> viewModel.navigateToSavedPlace(place) },
                 onSavePreviewAsHome = {
                     routePreview?.let {
@@ -229,6 +279,16 @@ fun HomeScreen(
                 isLyricsLoading = isLyricsLoading,
                 karaokeEnabled = settings.karaokeEnabled,
                 isDemoMode = authState is AuthState.DemoMode,
+                activeSource = activeMediaSource,
+                fmState = fmRadioState,
+                onSelectSource = { mode -> viewModel.selectMediaSource(mode) },
+                onFmPrev = { viewModel.fmPreviousStation() },
+                onFmNext = { viewModel.fmNextStation() },
+                onOpenStockRadio = { viewModel.openStockRadioApp() },
+                onOpenRadioDiagnostics = {
+                    viewModel.refreshRadioSessions()
+                    showRadioDiagnostics = true
+                },
                 onOpenLibrary = {
                     viewModel.refreshLikedTracks()
                     viewModel.refreshPlaylists()
@@ -258,24 +318,49 @@ fun HomeScreen(
             )
         }
 
+        if (showWeather) {
+            WeatherPopup(
+                weather = weather,
+                solarTimes = solarTimes,
+                dayNightMode = settings.dayNightMode,
+                isLoading = isWeatherLoading,
+                onRefresh = { viewModel.refreshWeatherNow() },
+                onDismiss = { showWeather = false },
+            )
+        }
+
         if (showPlaceSearch) {
             PlaceSearchSheet(
                 results = placeResults,
                 recentDestinations = recentDestinations,
                 homePlace = homePlace,
                 workPlace = workPlace,
+                homeEta = homeEta,
+                workEta = workEta,
                 favorites = favoritePlaces,
                 carLat = carLocation.latitude,
                 carLon = carLocation.longitude,
                 isSearching = isSearchingPlaces,
                 showBackButton = settings.fullscreenImmersive,
+                initialAddWaypointMode = searchForWaypoint,
                 onSearch = { query, bounded -> viewModel.searchPlaces(query, bounded) },
                 onSelectPlace = { place ->
                     showPlaceSearch = false
+                    searchForWaypoint = false
                     viewModel.selectSearchResult(place)
+                },
+                onAddWaypoint = { place ->
+                    showPlaceSearch = false
+                    searchForWaypoint = false
+                    if (activeNavigation != null) {
+                        viewModel.addWaypointToActiveNavigation(place)
+                    } else {
+                        viewModel.addWaypointToPreview(place)
+                    }
                 },
                 onNavigateSaved = { place ->
                     showPlaceSearch = false
+                    searchForWaypoint = false
                     viewModel.navigateToSavedPlace(place)
                 },
                 onSetHome = { place -> viewModel.saveAsHome(place.name, place.subtitle, place.lat, place.lon) },
@@ -284,7 +369,10 @@ fun HomeScreen(
                 onSaveCurrentAsWork = { viewModel.saveCurrentLocationAs(isHome = false) },
                 onToggleFavorite = { place -> viewModel.toggleFavorite(place.name, place.subtitle, place.lat, place.lon) },
                 onRemoveFavorite = { id -> viewModel.removeFavorite(id) },
-                onDismiss = { showPlaceSearch = false },
+                onDismiss = {
+                    showPlaceSearch = false
+                    searchForWaypoint = false
+                },
             )
         }
 
@@ -320,6 +408,9 @@ fun HomeScreen(
         if (showSettings) {
             SettingsDialog(
                 settings = settings,
+                apps = apps,
+                solarTimes = solarTimes,
+                fmState = fmRadioState,
                 authState = authState,
                 tomtomKeyState = tomtomKeyState,
                 speedcamInfo = speedcamInfo,
@@ -327,6 +418,7 @@ fun HomeScreen(
                 showBackButton = settings.fullscreenImmersive,
                 hasLocationPermission = hasLocationPermission,
                 hasNotificationPermission = hasNotificationPermission,
+                hasNotificationListener = hasNotificationListener,
                 hasWriteSettings = hasWriteSettings,
                 isDefaultHome = isDefaultHome,
                 onSaveToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
@@ -353,7 +445,16 @@ fun HomeScreen(
                 onToggleDemoGps = { viewModel.setDemoGpsEnabled(it) },
                 onToggleFullscreen = { viewModel.setFullscreen(it) },
                 onToggleMcuDim = { viewModel.setMcuDimEnabled(it, activity?.window) },
-                onChangeMapStyle = { viewModel.setMapStyle(it) },
+                onChangeDayNightMode = { viewModel.setDayNightMode(it) },
+                onChangeDayMapStyle = { viewModel.setDayMapStyle(it) },
+                onChangeNightMapStyle = { viewModel.setNightMapStyle(it) },
+                onToggleAutoBrightnessSolar = { viewModel.setAutoBrightnessSolar(it) },
+                onSelectStockRadioPackage = { pkg -> viewModel.setStockRadioPackage(pkg) },
+                onOpenNotificationListenerSettings = { PermissionHelper.openNotificationListenerSettings(context) },
+                onOpenRadioDiagnostics = {
+                    viewModel.refreshRadioSessions()
+                    showRadioDiagnostics = true
+                },
                 onOpenOfflineMaps = {
                     showSettings = false
                     showOfflineMaps = true
@@ -366,10 +467,29 @@ fun HomeScreen(
             )
         }
 
+        if (showRadioDiagnostics) {
+            RadioDiagnosticsDialog(
+                fmState = fmRadioState,
+                capturedEvents = capturedRadioBroadcasts,
+                activeMediaSessions = activeExternalMediaSessions,
+                customMapping = customRadioMapping,
+                hasNotificationListener = hasNotificationListener,
+                showBackButton = settings.fullscreenImmersive,
+                onOpenStockRadio = { viewModel.openStockRadioApp() },
+                onOpenNotificationListenerSettings = { PermissionHelper.openNotificationListenerSettings(context) },
+                onRefreshSessions = { viewModel.refreshRadioSessions() },
+                onSimulateTestBroadcast = { viewModel.simulateTestRadioBroadcast() },
+                onClearEvents = { viewModel.clearCapturedRadioBroadcasts() },
+                onSaveCustomMapping = { mapping -> viewModel.saveCustomRadioMapping(mapping) },
+                onCopyToast = { viewModel.showToast("Лог скопирован в буфер") },
+                onDismiss = { showRadioDiagnostics = false },
+            )
+        }
+
         if (showOfflineMaps) {
             OfflineMapsSheet(
                 regions = offlineRegions,
-                currentMapStyle = settings.mapStyle,
+                currentMapStyle = effectiveMapStyle,
                 carLat = carLocation.latitude,
                 carLon = carLocation.longitude,
                 showBackButton = settings.fullscreenImmersive,

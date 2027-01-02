@@ -2,6 +2,7 @@ package com.rk3326.carlauncher.ui.components
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +33,11 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.SettingsInputAntenna
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -46,6 +52,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -64,15 +71,18 @@ import coil.compose.AsyncImage
 import com.rk3326.carlauncher.core.audio.PlaybackState
 import com.rk3326.carlauncher.core.lyrics.LrcDocument
 import com.rk3326.carlauncher.core.lyrics.LrcParser
+import com.rk3326.carlauncher.core.radio.FmRadioState
+import com.rk3326.carlauncher.core.radio.MediaSourceMode
 import com.rk3326.carlauncher.core.yandex.Track
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
 import java.util.Locale
 
 /**
- * Right main card with two crisp modes:
- * 1. Karaoke mode: compact header + top-anchored synced LRC (current line always at top, upcoming lines below).
- * 2. Cover showcase mode: pure untouched hero artwork + clean bottom row with title/artist & circular icon buttons.
+ * Right main card with source switcher (`Яндекс` | `FM-радио`):
+ * - Yandex Karaoke mode: compact header + top-anchored synced LRC.
+ * - Yandex Cover showcase mode: untouched hero artwork + crisp labeled controls.
+ * - FM Radio mode: large tabular frequency, RDS station name, lightweight static FM dial Canvas, and MCU controls.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -83,6 +93,13 @@ fun KaraokeMusicCard(
     isLyricsLoading: Boolean,
     karaokeEnabled: Boolean,
     isDemoMode: Boolean,
+    activeSource: MediaSourceMode,
+    fmState: FmRadioState,
+    onSelectSource: (MediaSourceMode) -> Unit,
+    onFmPrev: () -> Unit,
+    onFmNext: () -> Unit,
+    onOpenStockRadio: () -> Unit,
+    onOpenRadioDiagnostics: () -> Unit,
     onOpenLibrary: () -> Unit,
     onToggleKaraoke: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -96,11 +113,11 @@ fun KaraokeMusicCard(
 
         val cardCorner = if (compact) 24.dp else 28.dp
         val hPad = if (compact) 12.dp else 16.dp
-        val vPad = if (compact) 10.dp else 14.dp
+        val vPad = if (compact) 8.dp else 12.dp
         val actionBtnSize = if (compact) 34.dp else 38.dp
         val actionIconSize = if (compact) 18.dp else 20.dp
-        val seekHeight = if (compact) 34.dp else 44.dp
-        val timerSize = if (compact) 13.sp else 15.sp
+        val seekHeight = if (compact) 32.dp else 40.dp
+        val timerSize = if (compact) 12.sp else 14.sp
         val strokeDp = if (compact) 4.5.dp else 5.5.dp
 
         val waveStroke = remember(density, strokeDp) {
@@ -128,134 +145,417 @@ fun KaraokeMusicCard(
                 .border(1.dp, CarColors.SurfaceBorder, RoundedCornerShape(cardCorner))
                 .padding(horizontal = hPad, vertical = vPad),
         ) {
-            Crossfade(
-                targetState = showLyricsMode,
-                animationSpec = tween(260),
-                label = "musicCardMode",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) { displayLyrics ->
-                if (displayLyrics) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        KaraokeCompactHeader(
+            // Compact segmented source switcher: Яндекс | FM-радио
+            SourceSwitcherBar(
+                activeSource = activeSource,
+                compact = compact,
+                onSelectSource = onSelectSource,
+            )
+            Spacer(modifier = Modifier.height(if (compact) 6.dp else 8.dp))
+
+            if (activeSource == MediaSourceMode.FM_RADIO) {
+                FmRadioShowcaseView(
+                    fmState = fmState,
+                    compact = compact,
+                    onPrev = onFmPrev,
+                    onNext = onFmNext,
+                    onOpenStockRadio = onOpenStockRadio,
+                    onOpenDiagnostics = onOpenRadioDiagnostics,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                Crossfade(
+                    targetState = showLyricsMode,
+                    animationSpec = tween(260),
+                    label = "musicCardMode",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) { displayLyrics ->
+                    if (displayLyrics) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            KaraokeCompactHeader(
+                                track = track,
+                                compact = compact,
+                                isDemoMode = isDemoMode,
+                                btnSize = actionBtnSize,
+                                iconSize = actionIconSize,
+                                onOpenLibrary = onOpenLibrary,
+                                onToggleKaraoke = onToggleKaraoke,
+                            )
+                            Spacer(modifier = Modifier.height(if (compact) 8.dp else 10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            ) {
+                                SyncedLyricsView(
+                                    lyricsDoc = lyricsDoc,
+                                    positionMs = playbackState.positionMs,
+                                    compact = compact,
+                                    fadeColor = trackColors.musicCardBg,
+                                    onLineTap = onSeek,
+                                )
+                            }
+                        }
+                    } else {
+                        CoverShowcaseView(
                             track = track,
                             compact = compact,
                             isDemoMode = isDemoMode,
+                            hasLyrics = hasLyrics,
                             btnSize = actionBtnSize,
                             iconSize = actionIconSize,
                             onOpenLibrary = onOpenLibrary,
                             onToggleKaraoke = onToggleKaraoke,
                         )
-                        Spacer(modifier = Modifier.height(if (compact) 8.dp else 12.dp))
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        ) {
-                            SyncedLyricsView(
-                                lyricsDoc = lyricsDoc,
-                                positionMs = playbackState.positionMs,
-                                compact = compact,
-                                fadeColor = trackColors.musicCardBg,
-                                onLineTap = onSeek,
-                            )
-                        }
                     }
-                } else {
-                    CoverShowcaseView(
-                        track = track,
-                        compact = compact,
-                        isDemoMode = isDemoMode,
-                        hasLyrics = hasLyrics,
-                        btnSize = actionBtnSize,
-                        iconSize = actionIconSize,
-                        onOpenLibrary = onOpenLibrary,
-                        onToggleKaraoke = onToggleKaraoke,
-                    )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
+                Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
 
-            // Bottom wavy seek bar + clean timers
-            val durationMs = playbackState.durationMs.coerceAtLeast(1L)
-            val fraction = (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                // Bottom wavy seek bar + clean timers
+                val durationMs = playbackState.durationMs.coerceAtLeast(1L)
+                val fraction = (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(seekHeight)
-                        .pointerInput(durationMs) {
-                            detectTapGestures { offset ->
-                                val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                onSeek((ratio * durationMs).toLong())
-                            }
-                        }
-                        .pointerInput(durationMs) {
-                            detectHorizontalDragGestures { change, _ ->
-                                change.consume()
-                                val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                onSeek((ratio * durationMs).toLong())
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LinearWavyProgressIndicator(
-                        progress = { fraction },
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(14.dp),
-                        color = trackColors.accent,
-                        trackColor = Color(0x28FFFFFF),
-                        stroke = waveStroke,
-                        trackStroke = waveStroke,
-                        amplitude = { if (playbackState.isPlaying) 1f else 0f },
-                        waveSpeed = if (playbackState.isPlaying) {
-                            WavyProgressIndicatorDefaults.LinearDeterminateWavelength
-                        } else {
-                            0.dp
-                        },
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = formatTimeMs(playbackState.positionMs),
-                        color = CarColors.TextSecondary,
-                        fontSize = timerSize,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                    if (!playbackState.errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = playbackState.errorMessage,
-                            color = CarColors.OverspeedRed,
-                            fontSize = if (compact) 11.sp else 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            .height(seekHeight)
+                            .pointerInput(durationMs) {
+                                detectTapGestures { offset ->
+                                    val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    onSeek((ratio * durationMs).toLong())
+                                }
+                            }
+                            .pointerInput(durationMs) {
+                                detectHorizontalDragGestures { change, _ ->
+                                    change.consume()
+                                    val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    onSeek((ratio * durationMs).toLong())
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LinearWavyProgressIndicator(
+                            progress = { fraction },
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp),
-                            textAlign = TextAlign.Center,
+                                .fillMaxWidth()
+                                .height(14.dp),
+                            color = trackColors.accent,
+                            trackColor = Color(0x28FFFFFF),
+                            stroke = waveStroke,
+                            trackStroke = waveStroke,
+                            amplitude = { if (playbackState.isPlaying) 1f else 0f },
+                            waveSpeed = if (playbackState.isPlaying) {
+                                WavyProgressIndicatorDefaults.LinearDeterminateWavelength
+                            } else {
+                                0.dp
+                            },
                         )
                     }
-                    Text(
-                        text = formatTimeMs(playbackState.durationMs),
-                        color = CarColors.TextSecondary,
-                        fontSize = timerSize,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatTimeMs(playbackState.positionMs),
+                            color = CarColors.TextSecondary,
+                            fontSize = timerSize,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                        if (!playbackState.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = playbackState.errorMessage,
+                                color = CarColors.OverspeedRed,
+                                fontSize = if (compact) 11.sp else 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        Text(
+                            text = formatTimeMs(playbackState.durationMs),
+                            color = CarColors.TextSecondary,
+                            fontSize = timerSize,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SourceSwitcherBar(
+    activeSource: MediaSourceMode,
+    compact: Boolean,
+    onSelectSource: (MediaSourceMode) -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    val pillH = if (compact) 28.dp else 32.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(pillH)
+            .clip(RoundedCornerShape(pillH / 2))
+            .background(Color(0x16FFFFFF))
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SourceTabPill(
+            icon = Icons.Rounded.MusicNote,
+            label = "Яндекс",
+            selected = activeSource == MediaSourceMode.YANDEX,
+            accent = trackColors.accent,
+            onAccent = trackColors.onAccent,
+            compact = compact,
+            onClick = { onSelectSource(MediaSourceMode.YANDEX) },
+            modifier = Modifier.weight(1f),
+        )
+        SourceTabPill(
+            icon = Icons.Rounded.Radio,
+            label = "FM-радио",
+            selected = activeSource == MediaSourceMode.FM_RADIO,
+            accent = trackColors.accent,
+            onAccent = trackColors.onAccent,
+            compact = compact,
+            onClick = { onSelectSource(MediaSourceMode.FM_RADIO) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun SourceTabPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onAccent: Color,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) accent else Color.Transparent)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) onAccent else CarColors.TextSecondary,
+            modifier = Modifier.size(if (compact) 13.dp else 15.dp),
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = if (selected) onAccent else CarColors.TextSecondary,
+            fontSize = if (compact) 11.sp else 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun FmRadioShowcaseView(
+    fmState: FmRadioState,
+    compact: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onOpenStockRadio: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val trackColors = LocalTrackColors.current
+    val hasFreq = fmState.frequencyKhz != null
+    val freqFraction = fmState.frequencyKhz?.let { khz ->
+        ((khz / 1000.0 - 87.5) / (108.0 - 87.5)).toFloat().coerceIn(0f, 1f)
+    } ?: 0.5f
+
+    Column(
+        modifier = modifier.padding(vertical = if (compact) 4.dp else 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 48.dp else 64.dp)
+                    .clip(CircleShape)
+                    .background(trackColors.accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Radio,
+                    contentDescription = null,
+                    tint = trackColors.accent,
+                    modifier = Modifier.size(if (compact) 26.dp else 34.dp),
+                )
+            }
+            Text(
+                text = fmState.frequencyLabel,
+                color = Color.White,
+                fontSize = if (compact) 34.sp else 46.sp,
+                fontWeight = FontWeight.ExtraBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+            Text(
+                text = fmState.stationName.ifBlank {
+                    if (hasFreq) fmState.sourceDriver.ifBlank { "Штатное радио" }
+                    else "Ожидание сигнала штатного радио"
+                },
+                color = CarColors.TextSecondary,
+                fontSize = if (compact) 13.sp else 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Static lightweight FM dial Canvas (87.5 .. 108.0 MHz, zero idle animations)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (compact) 28.dp else 34.dp),
+            ) {
+                val w = size.width
+                val h = size.height
+                val midY = h * 0.62f
+                val ticks = 41
+                for (i in 0..ticks) {
+                    val x = w * (i.toFloat() / ticks)
+                    val isMajor = i % 5 == 0
+                    val tickTop = if (isMajor) midY - h * 0.36f else midY - h * 0.18f
+                    drawLine(
+                        color = if (isMajor) Color(0x70FFFFFF) else Color(0x30FFFFFF),
+                        start = Offset(x, tickTop),
+                        end = Offset(x, midY),
+                        strokeWidth = if (isMajor) 2f else 1.2f,
+                        cap = StrokeCap.Round,
+                    )
+                }
+                val markerX = w * freqFraction
+                drawLine(
+                    color = trackColors.accent,
+                    start = Offset(markerX, 2f),
+                    end = Offset(markerX, h - 2f),
+                    strokeWidth = 5f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("87.5", color = CarColors.TextMuted, fontSize = 10.sp)
+                Text("98.0", color = CarColors.TextMuted, fontSize = 10.sp)
+                Text("108.0", color = CarColors.TextMuted, fontSize = 10.sp)
+            }
+        }
+
+        // Station prev / next + open stock radio
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 46.dp else 54.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x18FFFFFF))
+                    .clickable(onClick = onPrev),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущая станция", tint = Color.White)
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Row(
+                modifier = Modifier
+                    .height(if (compact) 40.dp else 44.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(trackColors.accent.copy(alpha = 0.2f))
+                    .border(1.dp, trackColors.accent.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .clickable(onClick = onOpenStockRadio)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = trackColors.accent, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Открыть радио",
+                    color = trackColors.accent,
+                    fontSize = if (compact) 12.sp else 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 46.dp else 54.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x18FFFFFF))
+                    .clickable(onClick = onNext),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Следующая станция", tint = Color.White)
+            }
+        }
+
+        // Subtle broadcast scanner shortcut when no frequency arrived yet (or always accessible)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenDiagnostics)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SettingsInputAntenna,
+                contentDescription = null,
+                tint = CarColors.TextMuted,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = if (hasFreq) "Диагностика broadcast'ов (${fmState.sourceDriver})" else "Поиск broadcast'ов радио",
+                color = CarColors.TextMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
         }
     }
 }

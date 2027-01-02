@@ -40,6 +40,7 @@ interface MapController {
         primaryRoute: List<RoutePoint>?,
         alternativeRoutes: List<List<RoutePoint>> = emptyList(),
         destination: RoutePoint? = null,
+        waypoints: List<RoutePoint> = emptyList(),
     )
     fun updatePreviewRouteBadges(routes: List<NavigationRoute>, selectedIndex: Int)
     fun updatePickedPoint(point: PickedMapPoint?)

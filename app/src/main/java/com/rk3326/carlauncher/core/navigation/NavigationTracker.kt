@@ -21,6 +21,9 @@ object NavigationTracker {
     private const val MIN_STEP_AHEAD_METERS = 15.0
     private const val METERS_PER_DEG_LAT = 111_320.0
 
+    private const val WAYPOINT_PASSED_MARGIN_METERS = 40.0
+    private const val LANE_LOOKAHEAD_METERS = 350.0
+
     fun evaluate(
         route: NavigationRoute,
         carLat: Double,
@@ -28,26 +31,26 @@ object NavigationTracker {
         isRerouting: Boolean = false,
     ): NavigationEvaluation {
         val distToDest = GeoMath.distanceMeters(carLat, carLon, route.destLat, route.destLon)
-        if (distToDest <= ARRIVAL_RADIUS_METERS) {
-            return NavigationEvaluation(
-                state = ActiveNavigationState(
-                    route = route,
-                    remainingDistanceMeters = 0,
-                    remainingDurationSeconds = 0,
-                    nextStep = route.steps.lastOrNull(),
-                    distanceToNextStepMeters = 0,
-                    isRerouting = false,
-                    hasArrived = true,
-                    snappedLat = route.destLat,
-                    snappedLon = route.destLon,
-                    remainingGeometry = emptyList(),
-                ),
-                isOffRoute = false,
-            )
-        }
 
         val geom = route.geometry
         if (geom.size < 2) {
+            if (distToDest <= ARRIVAL_RADIUS_METERS && route.waypoints.isEmpty()) {
+                return NavigationEvaluation(
+                    state = ActiveNavigationState(
+                        route = route,
+                        remainingDistanceMeters = 0,
+                        remainingDurationSeconds = 0,
+                        nextStep = route.steps.lastOrNull(),
+                        distanceToNextStepMeters = 0,
+                        isRerouting = false,
+                        hasArrived = true,
+                        snappedLat = route.destLat,
+                        snappedLon = route.destLon,
+                        remainingGeometry = emptyList(),
+                    ),
+                    isOffRoute = false,
+                )
+            }
             return NavigationEvaluation(
                 state = ActiveNavigationState(
                     route = route,
@@ -104,6 +107,45 @@ object NavigationTracker {
         val totalGeomLength = cumDist.last()
         val remaining = (totalGeomLength - carDistAlongRoute).coerceAtLeast(0.0)
 
+        // Find the next unvisited waypoint (if any) BEFORE checking final arrival
+        var nextWpIdx: Int? = null
+        var nextWp: RouteWaypoint? = null
+        var distToNextWpMeters: Int? = null
+        var durToNextWpSeconds: Int? = null
+        for (i in route.waypoints.indices) {
+            val vIdx = route.waypointVertexIndices.getOrNull(i) ?: continue
+            if (vIdx !in cumDist.indices) continue
+            val delta = cumDist[vIdx] - carDistAlongRoute
+            if (delta > WAYPOINT_PASSED_MARGIN_METERS) {
+                nextWpIdx = i
+                nextWp = route.waypoints[i]
+                val dWp = delta.roundToInt().coerceAtLeast(0)
+                distToNextWpMeters = dWp
+                val denom = route.totalDistanceMeters.coerceAtLeast(1.0)
+                durToNextWpSeconds = (route.totalDurationSeconds * (dWp / denom)).roundToInt().coerceAtLeast(0)
+                break
+            }
+        }
+
+        // Only arrive if near destination AND all waypoints are visited (or final leg is <= 120m)
+        if (distToDest <= ARRIVAL_RADIUS_METERS && (nextWpIdx == null || remaining <= 120.0)) {
+            return NavigationEvaluation(
+                state = ActiveNavigationState(
+                    route = route,
+                    remainingDistanceMeters = 0,
+                    remainingDurationSeconds = 0,
+                    nextStep = route.steps.lastOrNull(),
+                    distanceToNextStepMeters = 0,
+                    isRerouting = false,
+                    hasArrived = true,
+                    snappedLat = route.destLat,
+                    snappedLon = route.destLon,
+                    remainingGeometry = emptyList(),
+                ),
+                isOffRoute = false,
+            )
+        }
+
         val ratio = if (route.totalDistanceMeters > 1.0) {
             (remaining / route.totalDistanceMeters).coerceIn(0.0, 1.5)
         } else {
@@ -134,8 +176,7 @@ object NavigationTracker {
         }
 
         // Exact polyline distance to next & following maneuver
-        val candidateSteps = route.steps.filter { it.maneuver != ManeuverType.DEPART }
-        val stepEntries = candidateSteps.map { step ->
+        val allStepEntries = route.steps.map { step ->
             val idx = if (step.shapeIndex in geom.indices) {
                 step.shapeIndex
             } else {
@@ -143,14 +184,17 @@ object NavigationTracker {
             }
             step to idx
         }
+        val stepEntries = allStepEntries.filter { (step, _) -> step.maneuver != ManeuverType.DEPART }
 
         val chosenStep: RouteStep?
+        val chosenVertexIdx: Int
         val distToStep: Int
         val followingStep: RouteStep?
         val gapToFollowing: Int
 
         if (stepEntries.isEmpty()) {
             chosenStep = route.steps.lastOrNull()
+            chosenVertexIdx = geom.lastIndex
             distToStep = remaining.roundToInt().coerceAtLeast(0)
             followingStep = null
             gapToFollowing = 0
@@ -161,6 +205,7 @@ object NavigationTracker {
             val chosenListIdx = if (foundIdx >= 0) foundIdx else stepEntries.lastIndex
             val (nextStep, nextVertexIdx) = stepEntries[chosenListIdx]
             chosenStep = nextStep
+            chosenVertexIdx = nextVertexIdx
             distToStep = (cumDist[nextVertexIdx] - carDistAlongRoute).roundToInt().coerceAtLeast(0)
 
             val followEntry = if (nextStep.maneuver != ManeuverType.ARRIVE) {
@@ -183,6 +228,22 @@ object NavigationTracker {
             .firstOrNull { bestSegIdx in it.startPointIndex..it.endPointIndex }
             ?.speedLimitKmh
 
+        // Active lane guidance: pick section we're inside now, or the closest upcoming one within 350m
+        val activeLanes = findActiveLanes(
+            laneSections = route.laneSections,
+            cumDist = cumDist,
+            bestSegIdx = bestSegIdx,
+            carDistAlongRoute = carDistAlongRoute,
+            nextStepVertexIdx = chosenVertexIdx,
+        )
+
+        // Current road name: most recent passed step with non-blank roadName, else next step's roadName
+        val currentRoadName = allStepEntries
+            .lastOrNull { (step, vIdx) ->
+                cumDist[vIdx] <= carDistAlongRoute + MIN_STEP_AHEAD_METERS && step.roadName.isNotBlank()
+            }?.first?.roadName?.takeIf { it.isNotBlank() }
+            ?: chosenStep?.roadName?.takeIf { it.isNotBlank() }
+
         return NavigationEvaluation(
             state = ActiveNavigationState(
                 route = route,
@@ -199,9 +260,46 @@ object NavigationTracker {
                 snappedBearingDeg = snappedBearing,
                 remainingGeometry = remainingGeom,
                 currentSpeedLimitKmh = sectionSpeedLimit,
+                activeLanes = activeLanes,
+                currentRoadName = currentRoadName,
+                nextWaypoint = nextWp,
+                nextWaypointIndex = nextWpIdx,
+                distanceToNextWaypointMeters = distToNextWpMeters,
+                durationToNextWaypointSeconds = durToNextWpSeconds,
             ),
             isOffRoute = bestCrossTrackDist > OFF_ROUTE_THRESHOLD_METERS,
         )
+    }
+
+    private fun findActiveLanes(
+        laneSections: List<LaneSection>,
+        cumDist: DoubleArray,
+        bestSegIdx: Int,
+        carDistAlongRoute: Double,
+        nextStepVertexIdx: Int,
+    ): List<LaneGuidanceItem> {
+        if (laneSections.isEmpty()) return emptyList()
+        val inside = laneSections.firstOrNull { sec ->
+            sec.lanes.isNotEmpty() && bestSegIdx in sec.startPointIndex..sec.endPointIndex
+        }
+        if (inside != null) return inside.lanes
+
+        var bestSection: LaneSection? = null
+        var bestDist = LANE_LOOKAHEAD_METERS + 1.0
+        for (sec in laneSections) {
+            if (sec.lanes.isEmpty()) continue
+            val startIdx = sec.startPointIndex.coerceIn(cumDist.indices)
+            val distAhead = cumDist[startIdx] - carDistAlongRoute
+            if (distAhead in 0.0..LANE_LOOKAHEAD_METERS) {
+                val beforeOrAtStep = startIdx <= nextStepVertexIdx + 2
+                val effectiveDist = if (beforeOrAtStep) distAhead else distAhead + 100.0
+                if (effectiveDist < bestDist) {
+                    bestDist = effectiveDist
+                    bestSection = sec
+                }
+            }
+        }
+        return bestSection?.lanes.orEmpty()
     }
 
     private fun projectPointToSegment(

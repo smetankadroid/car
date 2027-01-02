@@ -121,11 +121,11 @@ class MainActivity : ComponentActivity() {
                 true
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                viewModel.audioController.play()
+                viewModel.playActiveSource()
                 true
             }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                viewModel.audioController.pause()
+                viewModel.pauseActiveSource()
                 true
             }
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
