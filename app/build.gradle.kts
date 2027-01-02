@@ -15,8 +15,8 @@ android {
         applicationId = "com.rk3326.carlauncher"
         minSdk = 28
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.9.0"
+        versionCode = 15
+        versionName = "1.10.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -141,6 +141,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.maplibre.android.sdk)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -2,6 +2,14 @@ package com.rk3326.carlauncher.ui
 
 import com.rk3326.carlauncher.core.cache.TrackCache
 import com.rk3326.carlauncher.core.cache.TrackCacheStats
+import com.rk3326.carlauncher.core.navigation.RouteSpeedcamFilter
+import com.rk3326.carlauncher.core.remote.PhoneSetupLogic
+import com.rk3326.carlauncher.core.remote.PhoneSetupPatch
+import com.rk3326.carlauncher.core.remote.PhoneSetupServer
+import com.rk3326.carlauncher.core.remote.PhoneSetupStateDto
+import com.rk3326.carlauncher.core.remote.PlaceResultDto
+import com.rk3326.carlauncher.core.speedcam.RouteCameraMatch
+import com.rk3326.carlauncher.core.speedcam.SpeedcamSpatialIndex
 import com.rk3326.carlauncher.core.update.UpdateUiState
 import com.rk3326.carlauncher.BuildConfig
 import org.maplibre.android.MapLibre
@@ -91,6 +99,16 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+
+sealed interface PhoneSetupUiState {
+    data object Stopped : PhoneSetupUiState
+    data class Running(
+        val url: String,
+        val ipLabel: String,
+        val lastActivity: String? = null,
+    ) : PhoneSetupUiState
+    data class NoNetwork(val message: String) : PhoneSetupUiState
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as CarLauncherApp
@@ -246,7 +264,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tomtomKeyState = MutableStateFlow<TomTomKeyState>(TomTomKeyState.NotConfigured)
     val tomtomKeyState: StateFlow<TomTomKeyState> = _tomtomKeyState.asStateFlow()
 
-    private var activeRoute: NavigationRoute? = null
+    private val _activeRoute = MutableStateFlow<NavigationRoute?>(null)
+    private var activeRoute: NavigationRoute?
+        get() = _activeRoute.value
+        set(value) {
+            if (_activeRoute.value !== value) {
+                _carDistAlongRouteMeters.value = null
+            }
+            _activeRoute.value = value
+        }
+    private val _carDistAlongRouteMeters = MutableStateFlow<Double?>(null)
+    private val routeCamCacheLock = Any()
+    private var cachedRouteRef: NavigationRoute? = null
+    private var cachedIndexRef: SpeedcamSpatialIndex? = null
+    private var cachedRouteCameras: List<RouteCameraMatch> = emptyList()
+
+    private val _phoneSetupState = MutableStateFlow<PhoneSetupUiState>(PhoneSetupUiState.Stopped)
+    val phoneSetupState: StateFlow<PhoneSetupUiState> = _phoneSetupState.asStateFlow()
+    private var phoneSetupServer: PhoneSetupServer? = null
     private var lastObservedWaypointIndex: Int? = null
     private var lastRerouteAttemptMs: Long = 0L
     private var lastSavedLocationLat: Double? = null
@@ -524,47 +559,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _mapViewport.value = bounds
     }
 
+    private fun getOrComputeRouteCameras(
+        route: NavigationRoute,
+        index: SpeedcamSpatialIndex,
+    ): List<RouteCameraMatch> {
+        synchronized(routeCamCacheLock) {
+            if (cachedRouteRef === route && cachedIndexRef === index) {
+                return cachedRouteCameras
+            }
+        }
+        val computed = RouteSpeedcamFilter.findCamerasOnRoute(route, index)
+        synchronized(routeCamCacheLock) {
+            cachedRouteRef = route
+            cachedIndexRef = index
+            cachedRouteCameras = computed
+        }
+        return computed
+    }
+
+    private data class ViewportCamKey(
+        val viewport: MapViewportBounds?,
+        val loc: CarLocation,
+        val index: SpeedcamSpatialIndex,
+        val active: NavigationRoute?,
+        val preview: RoutePreviewState?,
+        val carDistAlongRoute: Double?,
+    )
+
     private fun observeViewportSpeedcams() {
         viewModelScope.launch(Dispatchers.Default) {
-            combine(
+            val baseFlow = combine(
                 _mapViewport,
                 gpsTracker.location,
                 container.speedcamRepository.index,
             ) { vp, loc, index -> Triple(vp, loc, index) }
-                .collectLatest { (viewport, loc, index) ->
-                    val next = if (viewport != null) {
-                        if (viewport.zoom < 13.0) {
+            val routeFlow = combine(
+                _activeRoute,
+                _routePreview,
+                _carDistAlongRouteMeters,
+            ) { active, preview, carDist -> Triple(active, preview, carDist) }
+
+            combine(baseFlow, routeFlow) { (vp, loc, index), (active, preview, carDist) ->
+                ViewportCamKey(vp, loc, index, active, preview, carDist)
+            }.collectLatest { (viewport, loc, index, active, preview, carDist) ->
+                val targetRoute = active ?: preview?.selectedRoute
+                val next = if (targetRoute != null) {
+                    val matches = getOrComputeRouteCameras(targetRoute, index)
+                    val ahead = if (active != null && carDist != null) {
+                        matches.filter { it.distAlongRouteMeters >= carDist - 30.0 }
+                    } else {
+                        matches
+                    }
+                    if (viewport != null) {
+                        if (viewport.zoom < 10.5) {
                             emptyList()
                         } else {
                             val latPad = ((viewport.northLat - viewport.southLat).coerceAtLeast(0.005)) * 0.1
                             val lonPad = ((viewport.eastLon - viewport.westLon).coerceAtLeast(0.005)) * 0.1
-                            index.queryBounds(
-                                southLat = viewport.southLat - latPad,
-                                westLon = viewport.westLon - lonPad,
-                                northLat = viewport.northLat + latPad,
-                                eastLon = viewport.eastLon + lonPad,
-                                centerLat = viewport.centerLat,
-                                centerLon = viewport.centerLon,
-                                maxCount = 45,
-                            )
+                            val sLat = viewport.southLat - latPad
+                            val nLat = viewport.northLat + latPad
+                            val wLon = viewport.westLon - lonPad
+                            val eLon = viewport.eastLon + lonPad
+                            ahead.asSequence()
+                                .filter { m ->
+                                    m.camera.latitude in sLat..nLat && m.camera.longitude in wLon..eLon
+                                }
+                                .take(45)
+                                .map { it.camera }
+                                .toList()
                         }
                     } else {
-                        val cosLat = abs(cos(Math.toRadians(loc.latitude))).coerceAtLeast(0.05)
-                        index.queryNearby(loc.latitude, loc.longitude, 2000.0)
-                            .sortedBy { cam ->
-                                val dLat = cam.latitude - loc.latitude
-                                val dLon = (cam.longitude - loc.longitude) * cosLat
-                                dLat * dLat + dLon * dLon
-                            }
-                            .take(30)
+                        ahead.take(45).map { it.camera }
                     }
-
-                    val currentIds = _nearbyCameras.value.map { it.id }
-                    val nextIds = next.map { it.id }
-                    if (currentIds != nextIds) {
-                        _nearbyCameras.value = next
+                } else if (viewport != null) {
+                    if (viewport.zoom < 13.0) {
+                        emptyList()
+                    } else {
+                        val latPad = ((viewport.northLat - viewport.southLat).coerceAtLeast(0.005)) * 0.1
+                        val lonPad = ((viewport.eastLon - viewport.westLon).coerceAtLeast(0.005)) * 0.1
+                        index.queryBounds(
+                            southLat = viewport.southLat - latPad,
+                            westLon = viewport.westLon - lonPad,
+                            northLat = viewport.northLat + latPad,
+                            eastLon = viewport.eastLon + lonPad,
+                            centerLat = viewport.centerLat,
+                            centerLon = viewport.centerLon,
+                            maxCount = 45,
+                        )
                     }
+                } else {
+                    val cosLat = abs(cos(Math.toRadians(loc.latitude))).coerceAtLeast(0.05)
+                    index.queryNearby(loc.latitude, loc.longitude, 2000.0)
+                        .sortedBy { cam ->
+                            val dLat = cam.latitude - loc.latitude
+                            val dLon = (cam.longitude - loc.longitude) * cosLat
+                            dLat * dLat + dLon * dLon
+                        }
+                        .take(30)
                 }
+
+                val currentIds = _nearbyCameras.value.map { it.id }
+                val nextIds = next.map { it.id }
+                if (currentIds != nextIds) {
+                    _nearbyCameras.value = next
+                }
+            }
         }
     }
 
@@ -672,6 +771,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val route = activeRoute
                     var routeProvidedLimit = false
                     var routeProvidedStreet = false
+                    var onRouteDist: Double? = null
+                    var isOnRoute = false
                     if (route != null) {
                         val eval = NavigationTracker.evaluate(
                             route = route,
@@ -681,6 +782,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         if (eval.state.hasArrived) {
                             activeRoute = null
+                            _carDistAlongRouteMeters.value = null
                             lastObservedWaypointIndex = null
                             _activeNavigation.value = null
                             _currentRoadSpeedLimitKmh.value = null
@@ -688,6 +790,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             container.voiceNavigator.announceArrival()
                             showToast("Вы прибыли в пункт назначения")
                         } else {
+                            if (!eval.isOffRoute) {
+                                isOnRoute = true
+                                onRouteDist = eval.carDistAlongRouteMeters
+                                _carDistAlongRouteMeters.value = eval.carDistAlongRouteMeters
+                            } else {
+                                _carDistAlongRouteMeters.value = null
+                            }
                             // Detect passing an intermediate waypoint
                             val prevWpIdx = lastObservedWaypointIndex
                             val currWpIdx = eval.state.nextWaypointIndex
@@ -731,6 +840,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     } else {
+                        _carDistAlongRouteMeters.value = null
                         maybeRefreshSavedPlaceEtas(loc, force = false)
                     }
 
@@ -745,6 +855,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (testAlertJob?.isActive == true) return@collectLatest
 
                     val nowMs = System.currentTimeMillis()
+                    val routeCams = if (route != null && isOnRoute) {
+                        getOrComputeRouteCameras(route, index)
+                    } else {
+                        null
+                    }
                     val alert = container.speedcamAlertEngine.evaluate(
                         index = index,
                         carLat = loc.latitude,
@@ -754,6 +869,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         overspeedThresholdKmh = currentSettings.speedcamOverspeedThresholdKmh,
                         nowMs = nowMs,
                         voiceMarginKmh = currentSettings.speedcamVoiceMarginKmh,
+                        routeCameras = routeCams,
+                        carDistAlongRouteMeters = onRouteDist ?: Double.NaN,
                     )
                     _activeAlert.value = alert
                     if (alert != null && alert.soundEvent != SpeedcamSoundEvent.NONE) {
@@ -1102,6 +1219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         routeJob?.cancel()
         reverseGeocodeJob?.cancel()
         activeRoute = null
+        _carDistAlongRouteMeters.value = null
         lastObservedWaypointIndex = null
         _activeNavigation.value = null
         _routePreview.value = null
@@ -2133,6 +2251,150 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---------- QR Phone Setup Server ----------
+
+    fun startPhoneSetupServer() {
+        stopPhoneSetupServer()
+        val server = PhoneSetupServer(
+            scope = viewModelScope,
+            getState = { buildPhoneSetupState() },
+            applyPatch = { patch -> applyPhoneSetupPatch(patch) },
+            searchPlaces = { q -> searchPlacesForPhone(q) },
+            uploadSpeedcam = { bytes, name -> importSpeedcamBytes(bytes, name) },
+            onClientActivity = { msg ->
+                val curr = _phoneSetupState.value
+                if (curr is PhoneSetupUiState.Running) {
+                    _phoneSetupState.value = curr.copy(lastActivity = msg)
+                }
+            },
+        )
+        when (val res = server.start()) {
+            is PhoneSetupServer.StartResult.Started -> {
+                phoneSetupServer = server
+                _phoneSetupState.value = PhoneSetupUiState.Running(
+                    url = res.url,
+                    ipLabel = res.ipLabel,
+                )
+            }
+            is PhoneSetupServer.StartResult.Failed -> {
+                _phoneSetupState.value = PhoneSetupUiState.NoNetwork(res.message)
+            }
+        }
+    }
+
+    fun stopPhoneSetupServer() {
+        phoneSetupServer?.stop()
+        phoneSetupServer = null
+        _phoneSetupState.value = PhoneSetupUiState.Stopped
+    }
+
+    private fun buildPhoneSetupState(): PhoneSetupStateDto {
+        val st = _settings.value
+        val auth = authState.value
+        val sc = speedcamInfo.value
+        return PhoneSetupStateDto(
+            version = BuildConfig.VERSION_NAME,
+            hasYandexToken = st.yandexToken.isNotBlank(),
+            yandexAccountName = (auth as? AuthState.Authenticated)?.displayName.orEmpty(),
+            hasTomTomKey = st.tomtomApiKey.isNotBlank(),
+            homeName = _homePlace.value?.name.orEmpty(),
+            workName = _workPlace.value?.name.orEmpty(),
+            speedcamSource = sc.sourceName,
+            speedcamCount = sc.count,
+            autoPlayMusicOnStart = st.autoPlayMusicOnStart,
+            autoCacheTracks = st.autoCacheTracks,
+            trackCacheLimitMb = st.trackCacheLimitMb,
+            dayNightMode = st.dayNightMode.name,
+            trafficLayerEnabled = st.trafficLayerEnabled,
+            incidentsLayerEnabled = st.incidentsLayerEnabled,
+            speedcamOverspeedThresholdKmh = st.speedcamOverspeedThresholdKmh,
+            speedcamSoundEnabled = st.speedcamSoundEnabled,
+            speedcamVoiceEnabled = st.speedcamVoiceEnabled,
+            speedcamVoiceMarginKmh = st.speedcamVoiceMarginKmh,
+        )
+    }
+
+    private suspend fun searchPlacesForPhone(query: String): List<PlaceResultDto> {
+        val loc = carLocation.value
+        return container.routingClient.searchPlaces(
+            query = query,
+            biasLat = loc.latitude,
+            biasLon = loc.longitude,
+            boundedOnly = false,
+        ).getOrElse { emptyList() }.map { p ->
+            PlaceResultDto(name = p.name, subtitle = p.subtitle, lat = p.lat, lon = p.lon)
+        }
+    }
+
+    private suspend fun applyPhoneSetupPatch(patch: PhoneSetupPatch): String {
+        val applied = ArrayList<String>()
+        if (patch.clearYandexToken) {
+            setYandexToken("")
+            applied.add("выход из Яндекса")
+        } else if (!patch.yandexToken.isNullOrBlank()) {
+            val clean = PhoneSetupLogic.extractYandexToken(patch.yandexToken)
+            if (clean.isNotBlank()) {
+                saveAndVerifyYandexToken(clean)
+                applied.add("токен Яндекса")
+            }
+        }
+        if (patch.clearTomTomKey) {
+            clearTomTomKey()
+            applied.add("удалён TomTom ключ")
+        } else if (!patch.tomtomApiKey.isNullOrBlank()) {
+            saveAndVerifyTomTomKey(patch.tomtomApiKey.trim())
+            applied.add("TomTom ключ")
+        }
+        if (patch.clearHome) {
+            _homePlace.value = null
+            _homeEta.value = null
+            container.preferences.setHomePlaceJson("")
+            applied.add("сброшен Дом")
+        } else if (patch.homePlace != null) {
+            saveAsHome(patch.homePlace.name, patch.homePlace.subtitle, patch.homePlace.lat, patch.homePlace.lon)
+            applied.add("Дом")
+        }
+        if (patch.clearWork) {
+            _workPlace.value = null
+            _workEta.value = null
+            container.preferences.setWorkPlaceJson("")
+            applied.add("сброшена Работа")
+        } else if (patch.workPlace != null) {
+            saveAsWork(patch.workPlace.name, patch.workPlace.subtitle, patch.workPlace.lat, patch.workPlace.lon)
+            applied.add("Работа")
+        }
+        patch.autoPlayMusicOnStart?.let { setAutoPlayMusicOnStart(it) }
+        patch.autoCacheTracks?.let { setAutoCacheTracks(it) }
+        patch.trackCacheLimitMb?.let { setTrackCacheLimitMb(it) }
+        patch.dayNightMode?.let { raw ->
+            DayNightMode.entries.firstOrNull { it.name == raw }?.let { setDayNightMode(it) }
+        }
+        patch.trafficLayerEnabled?.let { setTrafficLayerEnabled(it) }
+        patch.incidentsLayerEnabled?.let { setIncidentsLayerEnabled(it) }
+        patch.speedcamOverspeedThresholdKmh?.let { setOverspeedThreshold(it.coerceIn(0, 40)) }
+        patch.speedcamSoundEnabled?.let { setSpeedcamSoundEnabled(it) }
+        patch.speedcamVoiceEnabled?.let { setSpeedcamVoiceEnabled(it) }
+        patch.speedcamVoiceMarginKmh?.let { setSpeedcamVoiceMargin(it.coerceIn(0, 40)) }
+
+        val msg = if (applied.isNotEmpty()) {
+            "Получено с телефона: ${applied.joinToString(", ")}"
+        } else {
+            "Настройки получены с телефона"
+        }
+        showToast(msg)
+        return msg
+    }
+
+    private suspend fun importSpeedcamBytes(bytes: ByteArray, name: String): Result<String> {
+        return container.speedcamRepository.importFromBytes(bytes, name).map { info ->
+            container.speedcamAlertEngine.reset()
+            container.preferences.setImportedSpeedcamName(info.sourceName)
+            val msg = "Загружено камер: ${info.count} (${info.sourceName})"
+            showToast(msg)
+            msg
+        }
+    }
+
     fun showToast(message: String) {
         toastJob?.cancel()
         _statusToast.value = message
@@ -2143,6 +2405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        stopPhoneSetupServer()
         cancelPendingYandexReconnect()
         container.clockTicker.unregister()
         container.volumeController.unregister()

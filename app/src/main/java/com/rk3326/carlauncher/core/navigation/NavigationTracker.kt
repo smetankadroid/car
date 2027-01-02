@@ -7,6 +7,7 @@ import kotlin.math.roundToInt
 data class NavigationEvaluation(
     val state: ActiveNavigationState,
     val isOffRoute: Boolean,
+    val carDistAlongRouteMeters: Double = 0.0,
 )
 
 /**
@@ -143,6 +144,7 @@ object NavigationTracker {
                     remainingGeometry = emptyList(),
                 ),
                 isOffRoute = false,
+                carDistAlongRouteMeters = totalGeomLength,
             )
         }
 
@@ -268,6 +270,7 @@ object NavigationTracker {
                 durationToNextWaypointSeconds = durToNextWpSeconds,
             ),
             isOffRoute = bestCrossTrackDist > OFF_ROUTE_THRESHOLD_METERS,
+            carDistAlongRouteMeters = carDistAlongRoute,
         )
     }
 

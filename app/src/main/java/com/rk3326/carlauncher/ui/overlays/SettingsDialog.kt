@@ -23,9 +23,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -33,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,17 +51,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rk3326.carlauncher.BuildConfig
+import com.rk3326.carlauncher.core.cache.TrackCacheStats
 import com.rk3326.carlauncher.core.navigation.TomTomKeyState
 import com.rk3326.carlauncher.core.radio.FmRadioState
 import com.rk3326.carlauncher.core.speedcam.SpeedcamDatasetInfo
 import com.rk3326.carlauncher.core.system.DayNightMode
 import com.rk3326.carlauncher.core.system.InstalledApp
 import com.rk3326.carlauncher.core.system.LauncherSettings
-import com.rk3326.carlauncher.core.system.MapStylePref
-import com.rk3326.carlauncher.core.weather.SolarTimes
-import com.rk3326.carlauncher.BuildConfig
-import com.rk3326.carlauncher.core.cache.TrackCacheStats
 import com.rk3326.carlauncher.core.update.UpdateUiState
+import com.rk3326.carlauncher.core.weather.SolarTimes
 import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
@@ -80,6 +84,7 @@ fun SettingsDialog(
     hasNotificationPermission: Boolean,
     hasWriteSettings: Boolean,
     isDefaultHome: Boolean,
+    onOpenPhoneSetup: () -> Unit,
     onSaveToken: (String) -> Unit,
     onLogoutYandex: () -> Unit,
     onToggleAutoPlayMusic: (Boolean) -> Unit,
@@ -100,8 +105,6 @@ fun SettingsDialog(
     onToggleFullscreen: (Boolean) -> Unit,
     onToggleMcuDim: (Boolean) -> Unit,
     onChangeDayNightMode: (DayNightMode) -> Unit,
-    onChangeDayMapStyle: (MapStylePref) -> Unit,
-    onChangeNightMapStyle: (MapStylePref) -> Unit,
     onToggleAutoBrightnessSolar: (Boolean) -> Unit,
     onSelectStockRadioPackage: (String) -> Unit,
     onOpenRadioDiagnostics: () -> Unit,
@@ -123,7 +126,9 @@ fun SettingsDialog(
     var tokenInput by remember(settings.yandexToken) { mutableStateOf(settings.yandexToken) }
     var tomtomInput by remember(settings.tomtomApiKey) { mutableStateOf(settings.tomtomApiKey) }
     var showOAuthWebView by remember { mutableStateOf(false) }
+    var showManualToken by remember { mutableStateOf(false) }
     var showRadioPicker by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -173,12 +178,25 @@ fun SettingsDialog(
                     }
                 }
                 Text(
-                    text = "Настройки АвтоЛаунчера",
+                    text = "Настройки",
                     color = CarColors.TextPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(modifier = Modifier.weight(1f))
+                Button(
+                    onClick = onOpenPhoneSetup,
+                    modifier = Modifier.height(44.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("С телефона (QR)", fontSize = 14.sp, maxLines = 1)
+                }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -197,7 +215,7 @@ fun SettingsDialog(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Left column: TomTom, Yandex Music & Speedcams
+                // Left column: Music, Offline Songs & Cameras
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -205,86 +223,11 @@ fun SettingsDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    SectionCard(title = "Навигация и пробки (TomTom API)") {
-                        TomTomStatusBadge(keyState = tomtomKeyState)
-                        OutlinedTextField(
-                            value = tomtomInput,
-                            onValueChange = { tomtomInput = it },
-                            label = { Text("TomTom API Key") },
-                            placeholder = { Text("Бесплатный ключ с my.tomtom.com") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = trackColors.accent,
-                                unfocusedBorderColor = CarColors.SurfaceBorder,
-                                focusedTextColor = CarColors.TextPrimary,
-                                unfocusedTextColor = CarColors.TextPrimary,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(
-                                onClick = { onSaveAndVerifyTomTomKey(tomtomInput) },
-                                enabled = tomtomInput.isNotBlank() && tomtomKeyState !is TomTomKeyState.Checking,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Text("Проверить")
-                            }
-                            OutlinedButton(
-                                onClick = onOpenTomTomPortal,
-                                modifier = Modifier.height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.OpenInBrowser,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Получить")
-                            }
-                        }
-                        if (settings.tomtomApiKey.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    tomtomInput = ""
-                                    onClearTomTomKey()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.OverspeedRed),
-                            ) {
-                                Text("Удалить ключ (перейти на Valhalla)")
-                            }
-                        }
-                        SwitchRow(
-                            title = "Слой пробок на карте",
-                            subtitle = "В РФ и СНГ работают живые пробки без ключа; за рубежом — TomTom",
-                            checked = settings.trafficLayerEnabled,
-                            onCheckedChange = onToggleTrafficLayer,
-                        )
-                        SwitchRow(
-                            title = "ДТП, перекрытия и дорожные работы",
-                            subtitle = "Иконки дорожных событий поверх пробок",
-                            checked = settings.incidentsLayerEnabled,
-                            onCheckedChange = onToggleIncidentsLayer,
-                        )
-                    }
-
-                    SectionCard(title = "Яндекс.Музыка (OAuth)") {
+                    SectionCard(title = "Яндекс.Музыка") {
                         val statusText = when (authState) {
-                            AuthState.DemoMode -> "Статус: Демо-режим (токен не задан)"
-                            AuthState.Checking -> "Статус: Проверка токена…"
-                            is AuthState.Authenticated -> "Вошёл: ${authState.displayName} (uid ${authState.uid})"
+                            AuthState.DemoMode -> "Не подключено (демо-режим)"
+                            AuthState.Checking -> "Проверка токена…"
+                            is AuthState.Authenticated -> "Вошёл: ${authState.displayName}"
                             is AuthState.Error -> "Ошибка: ${authState.message}"
                         }
                         Text(
@@ -297,43 +240,70 @@ fun SettingsDialog(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                        OutlinedTextField(
-                            value = tokenInput,
-                            onValueChange = { tokenInput = it },
-                            label = { Text("OAuth-токен Яндекс.Музыки") },
-                            placeholder = { Text("y0_AgAAAA...") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = trackColors.accent,
-                                unfocusedBorderColor = CarColors.SurfaceBorder,
-                                focusedTextColor = CarColors.TextPrimary,
-                                unfocusedTextColor = CarColors.TextPrimary,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Button(
-                                onClick = { onSaveToken(tokenInput) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Text("Сохранить")
-                            }
-                            OutlinedButton(
                                 onClick = { showOAuthWebView = true },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp),
+                                    .height(46.dp),
                                 shape = RoundedCornerShape(14.dp),
                             ) {
-                                Text("Вход (WebView)")
+                                Text("Войти", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenPhoneSetup,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCode2,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("По QR", maxLines = 1)
+                            }
+                        }
+                        TextButton(
+                            onClick = { showManualToken = !showManualToken },
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Text(
+                                text = if (showManualToken) "Скрыть ручной ввод" else "Ввести токен вручную",
+                                color = CarColors.TextSecondary,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        if (showManualToken) {
+                            OutlinedTextField(
+                                value = tokenInput,
+                                onValueChange = { tokenInput = it },
+                                label = { Text("OAuth-токен") },
+                                placeholder = { Text("y0_AgAAAA...") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = trackColors.accent,
+                                    unfocusedBorderColor = CarColors.SurfaceBorder,
+                                    focusedTextColor = CarColors.TextPrimary,
+                                    unfocusedTextColor = CarColors.TextPrimary,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                onClick = { onSaveToken(tokenInput) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Сохранить")
                             }
                         }
                         if (authState is AuthState.Authenticated) {
@@ -344,296 +314,30 @@ fun SettingsDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp),
+                                    .height(42.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.OverspeedRed),
                             ) {
-                                Text("Выйти (включить демо-режим)")
+                                Text("Выйти")
                             }
                         }
                         SwitchRow(
                             title = "Автозапуск музыки при входе",
-                            subtitle = "Сразу подключается и включает «Мою волну» при открытии лаунчера",
                             checked = settings.autoPlayMusicOnStart,
                             onCheckedChange = onToggleAutoPlayMusic,
                         )
-                        Text(
-                            text = "Если WebView не подходит на ГУ, получите токен на телефоне/ПК и вставьте вручную (подробности в README.md).",
-                            color = CarColors.TextMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-
-                    SectionCard(title = "База камер (speedcam.txt)") {
-                        Text(
-                            text = "${speedcamInfo.sourceName} • ${speedcamInfo.count} точек",
-                            color = CarColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onPickSpeedcamFile,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Text("Выбрать speedcam.txt")
-                            }
-                            OutlinedButton(
-                                onClick = onTestSpeedcamAlert,
-                                modifier = Modifier.height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Text("Тест")
-                            }
-                        }
-                        if (speedcamInfo.isUserImported) {
-                            OutlinedButton(
-                                onClick = onResetSpeedcamDemo,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Text("Вернуть встроенную базу РФ")
-                            }
-                        }
-
-                        Text(
-                            text = "Порог превышения (км/ч):",
-                            color = CarColors.TextSecondary,
-                            fontSize = 13.sp,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(0, 10, 15, 20).forEach { threshold ->
-                                val selected = settings.speedcamOverspeedThresholdKmh == threshold
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                        .clickable { onChangeThreshold(threshold) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = if (threshold == 0) "0" else "+$threshold",
-                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                        }
-
-                        SwitchRow(
-                            title = "Звуковые сигналы камер (SoundPool)",
-                            checked = settings.speedcamSoundEnabled,
-                            onCheckedChange = onToggleSpeedcamSound,
-                        )
-                        SwitchRow(
-                            title = "Голосовые предупреждения о камерах (TTS)",
-                            subtitle = "Говорить только при превышении лимита камеры (напр., +10 → от 70 на камере 60)",
-                            checked = settings.speedcamVoiceEnabled,
-                            onCheckedChange = onToggleSpeedcamVoice,
-                        )
-                        if (settings.speedcamVoiceEnabled) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(0, 10, 15, 20).forEach { margin ->
-                                    val selected = settings.speedcamVoiceMarginKmh == margin
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                            .clickable { onChangeVoiceMargin(margin) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = if (margin == 0) "0" else "+$margin",
-                                            color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        SwitchRow(
-                            title = "Демо GPS-маршрут (симуляция движения)",
-                            subtitle = "Проезд по Москве для теста в помещении",
-                            checked = settings.demoGpsEnabled,
-                            onCheckedChange = onToggleDemoGps,
-                        )
-                    }
-                }
-
-                // Right column: Display, Map & Permissions
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    SectionCard(title = "Экран и карта") {
-                        SwitchRow(
-                            title = "Полноэкранный режим",
-                            subtitle = "Скрывает системный бар. Кнопка «Назад» появится внутри оверлеев.",
-                            checked = settings.fullscreenImmersive,
-                            onCheckedChange = onToggleFullscreen,
-                        )
-                        SwitchRow(
-                            title = "Программное затемнение (MCU)",
-                            subtitle = "Накладывает лёгкий чёрный слой, если ГУ игнорирует системную яркость",
-                            checked = settings.mcuSoftwareDimEnabled,
-                            onCheckedChange = onToggleMcuDim,
-                        )
-                        Text(
-                            text = "Авторежим день / ночь (Восход ${solarTimes.sunriseFormatted} • Закат ${solarTimes.sunsetFormatted}):",
-                            color = CarColors.TextSecondary,
-                            fontSize = 13.sp,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DayNightMode.entries.forEach { mode ->
-                                val selected = settings.dayNightMode == mode
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
-                                        .clickable { onChangeDayNightMode(mode) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = mode.labelRu,
-                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        if (settings.dayNightMode == DayNightMode.AUTO_SOLAR) {
-                            SwitchRow(
-                                title = "Авто-яркость по солнцу",
-                                subtitle = "Рассвет — 90%, закат — 30%",
-                                checked = settings.autoBrightnessSolar,
-                                onCheckedChange = onToggleAutoBrightnessSolar,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onOpenOfflineMaps,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text(
-                                text = if (offlineRegionsCount > 0) {
-                                    "Офлайн-карты (скачано: $offlineRegionsCount)"
-                                } else {
-                                    "Офлайн-карты (скачать регион)"
-                                },
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    SectionCard(title = "FM-радио магнитолы") {
-                        val selectedAppLabel = remember(settings.stockRadioPackage, apps) {
-                            apps.firstOrNull { it.packageName == settings.stockRadioPackage }?.label
-                                ?: settings.stockRadioPackage.ifBlank { "Не выбрано (автопоиск)" }
-                        }
-                        Text(
-                            text = "Сигнал: ${fmState.frequencyLabel}${if (fmState.stationName.isNotBlank()) " • ${fmState.stationName}" else ""}${if (fmState.sourceDriver.isNotBlank()) " (${fmState.sourceDriver})" else ""}",
-                            color = if (fmState.frequencyKhz != null) CarColors.SuccessGreen else CarColors.TextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Приложение радио: $selectedAppLabel",
-                            color = CarColors.TextPrimary,
-                            fontSize = 13.sp,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showRadioPicker = !showRadioPicker },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(if (showRadioPicker) "Скрыть список" else "Выбрать приложение", maxLines = 1, fontSize = 12.sp)
-                            }
-                            Button(
-                                onClick = onOpenRadioDiagnostics,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Поиск broadcast'ов", maxLines = 1, fontSize = 12.sp)
-                            }
-                        }
-                        if (showRadioPicker) {
-                            val sortedApps = remember(apps) {
-                                apps.sortedByDescending { app ->
-                                    val p = app.packageName.lowercase(Locale.ROOT)
-                                    val l = app.label.lowercase(Locale.ROOT)
-                                    p.contains("radio") || l.contains("radio") || l.contains("радио")
-                                }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                sortedApps.take(16).forEach { app ->
-                                    val selected = app.packageName == settings.stockRadioPackage
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (selected) trackColors.accent.copy(alpha = 0.2f) else CarColors.SurfaceCard)
-                                            .clickable {
-                                                onSelectStockRadioPackage(app.packageName)
-                                                showRadioPicker = false
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = app.label,
-                                            color = CarColors.TextPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = app.packageName,
-                                            color = CarColors.TextMuted,
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     SectionCard(title = "Офлайн песни и кэш") {
                         val usedMb = (trackCacheStats.usedBytes / (1024L * 1024L)).toInt()
                         Text(
-                            text = "Сохранено песен: ${trackCacheStats.tracksCount} • Занято: $usedMb МБ из ${settings.trackCacheLimitMb} МБ",
+                            text = "Сохранено: ${trackCacheStats.tracksCount} • $usedMb МБ из ${settings.trackCacheLimitMb} МБ",
                             color = CarColors.TextSecondary,
                             fontSize = 13.sp,
                         )
                         SwitchRow(
                             title = "Автокэш песен",
-                            subtitle = "Сохраняет текущую и 2 следующие песни на диск для игры без интернета",
+                            subtitle = "Сохраняет текущую и 2 следующие песни для игры без интернета",
                             checked = settings.autoCacheTracks,
                             onCheckedChange = onToggleAutoCacheTracks,
                         )
@@ -691,6 +395,223 @@ fun SettingsDialog(
                         }
                     }
 
+                    SectionCard(title = "Камеры") {
+                        Text(
+                            text = "${speedcamInfo.sourceName} • ${speedcamInfo.count} камер",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            text = "Порог превышения (км/ч):",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0, 10, 15, 20).forEach { threshold ->
+                                val selected = settings.speedcamOverspeedThresholdKmh == threshold
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeThreshold(threshold) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (threshold == 0) "0" else "+$threshold",
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        SwitchRow(
+                            title = "Звук камер",
+                            checked = settings.speedcamSoundEnabled,
+                            onCheckedChange = onToggleSpeedcamSound,
+                        )
+                        SwitchRow(
+                            title = "Голос о камерах",
+                            subtitle = "Озвучивать только при превышении лимита",
+                            checked = settings.speedcamVoiceEnabled,
+                            onCheckedChange = onToggleSpeedcamVoice,
+                        )
+                        if (settings.speedcamVoiceEnabled) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(0, 10, 15, 20).forEach { margin ->
+                                    val selected = settings.speedcamVoiceMarginKmh == margin
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                            .clickable { onChangeVoiceMargin(margin) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (margin == 0) "0" else "+$margin",
+                                            color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right column: Map & Traffic, FM Radio, Updates & Collapsed Advanced
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    SectionCard(title = "Карта и пробки") {
+                        if (!hasLocationPermission) {
+                            PermissionRow(
+                                title = "Нет доступа к GPS",
+                                granted = false,
+                                actionLabel = "Выдать",
+                                onClick = onRequestLocationPermission,
+                            )
+                        }
+                        Text(
+                            text = "Тема (Восход ${solarTimes.sunriseFormatted} • Закат ${solarTimes.sunsetFormatted}):",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DayNightMode.entries.forEach { mode ->
+                                val selected = settings.dayNightMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) trackColors.accent else CarColors.SurfaceCard)
+                                        .clickable { onChangeDayNightMode(mode) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = mode.labelRu,
+                                        color = if (selected) trackColors.onAccent else CarColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (settings.dayNightMode == DayNightMode.AUTO_SOLAR) {
+                            SwitchRow(
+                                title = "Авто-яркость по солнцу",
+                                subtitle = "Рассвет — 90%, закат — 30%",
+                                checked = settings.autoBrightnessSolar,
+                                onCheckedChange = onToggleAutoBrightnessSolar,
+                            )
+                        }
+                        SwitchRow(
+                            title = "Пробки на карте",
+                            checked = settings.trafficLayerEnabled,
+                            onCheckedChange = onToggleTrafficLayer,
+                        )
+                        SwitchRow(
+                            title = "ДТП и перекрытия",
+                            checked = settings.incidentsLayerEnabled,
+                            onCheckedChange = onToggleIncidentsLayer,
+                        )
+                        OutlinedButton(
+                            onClick = onOpenOfflineMaps,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text(
+                                text = if (offlineRegionsCount > 0) {
+                                    "Офлайн-карты (скачано: $offlineRegionsCount)"
+                                } else {
+                                    "Офлайн-карты (скачать регион)"
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    SectionCard(title = "FM-радио") {
+                        val selectedAppLabel = remember(settings.stockRadioPackage, apps) {
+                            apps.firstOrNull { it.packageName == settings.stockRadioPackage }?.label
+                                ?: settings.stockRadioPackage.ifBlank { "Не выбрано (автопоиск)" }
+                        }
+                        Text(
+                            text = "Сигнал: ${fmState.frequencyLabel}${if (fmState.stationName.isNotBlank()) " • ${fmState.stationName}" else ""}",
+                            color = if (fmState.frequencyKhz != null) CarColors.SuccessGreen else CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Приложение: $selectedAppLabel",
+                            color = CarColors.TextPrimary,
+                            fontSize = 13.sp,
+                        )
+                        OutlinedButton(
+                            onClick = { showRadioPicker = !showRadioPicker },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(if (showRadioPicker) "Скрыть список" else "Выбрать приложение", maxLines = 1)
+                        }
+                        if (showRadioPicker) {
+                            val sortedApps = remember(apps) {
+                                apps.sortedByDescending { app ->
+                                    val p = app.packageName.lowercase(Locale.ROOT)
+                                    val l = app.label.lowercase(Locale.ROOT)
+                                    p.contains("radio") || l.contains("radio") || l.contains("радио")
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                sortedApps.take(16).forEach { app ->
+                                    val selected = app.packageName == settings.stockRadioPackage
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) trackColors.accent.copy(alpha = 0.2f) else CarColors.SurfaceCard)
+                                            .clickable {
+                                                onSelectStockRadioPackage(app.packageName)
+                                                showRadioPicker = false
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = app.label,
+                                            color = CarColors.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            color = CarColors.TextMuted,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     SectionCard(title = "Обновления") {
                         Text(
                             text = "Установлена версия ${BuildConfig.VERSION_NAME}",
@@ -736,39 +657,201 @@ fun SettingsDialog(
                         }
                     }
 
-                    SectionCard(title = "Разрешения и система") {
-                        PermissionRow(
-                            title = "Геолокация (GPS / скорость / камеры)",
-                            granted = hasLocationPermission,
-                            actionLabel = "Выдать",
-                            onClick = onRequestLocationPermission,
-                        )
-                        PermissionRow(
-                            title = "Уведомления (медиа и система)",
-                            granted = hasNotificationPermission,
-                            actionLabel = "Выдать",
-                            onClick = onRequestNotificationPermission,
-                        )
-                        PermissionRow(
-                            title = "Системная яркость (WRITE_SETTINGS)",
-                            granted = hasWriteSettings,
-                            actionLabel = "Открыть",
-                            onClick = onOpenWriteSettings,
-                        )
-                        PermissionRow(
-                            title = "Лаунчер по умолчанию (HOME)",
-                            granted = isDefaultHome,
-                            actionLabel = "Выбрать",
-                            onClick = onOpenHomeSettings,
-                        )
-                        OutlinedButton(
-                            onClick = onReopenOnboarding,
+                    // Collapsed Advanced section
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(CarColors.SurfaceCardAlt)
+                            .border(1.dp, CarColors.SurfaceBorder.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp),
-                            shape = RoundedCornerShape(14.dp),
+                                .clickable { showAdvanced = !showAdvanced }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Запустить мастер настройки заново")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Дополнительно",
+                                    color = CarColors.TextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Экран ГУ, TomTom, база камер, диагностика и разрешения",
+                                    color = CarColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showAdvanced) "Свернуть" else "Развернуть",
+                                tint = CarColors.TextSecondary,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+
+                        if (showAdvanced) {
+                            HorizontalDivider(color = CarColors.SurfaceBorder.copy(alpha = 0.5f))
+
+                            SubHeader("Экран (ГУ)")
+                            SwitchRow(
+                                title = "Полноэкранный режим",
+                                subtitle = "Скрывает системный бар",
+                                checked = settings.fullscreenImmersive,
+                                onCheckedChange = onToggleFullscreen,
+                            )
+                            SwitchRow(
+                                title = "Программное затемнение (MCU)",
+                                subtitle = "Если ГУ игнорирует системную яркость",
+                                checked = settings.mcuSoftwareDimEnabled,
+                                onCheckedChange = onToggleMcuDim,
+                            )
+
+                            HorizontalDivider(color = CarColors.SurfaceBorder.copy(alpha = 0.5f))
+
+                            SubHeader("TomTom API (пробки за рубежом)")
+                            TomTomStatusBadge(keyState = tomtomKeyState)
+                            OutlinedTextField(
+                                value = tomtomInput,
+                                onValueChange = { tomtomInput = it },
+                                label = { Text("TomTom API Key") },
+                                placeholder = { Text("my.tomtom.com") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = trackColors.accent,
+                                    unfocusedBorderColor = CarColors.SurfaceBorder,
+                                    focusedTextColor = CarColors.TextPrimary,
+                                    unfocusedTextColor = CarColors.TextPrimary,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = { onSaveAndVerifyTomTomKey(tomtomInput) },
+                                    enabled = tomtomInput.isNotBlank() && tomtomKeyState !is TomTomKeyState.Checking,
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("Проверить")
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenTomTomPortal,
+                                    modifier = Modifier.height(44.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Получить")
+                                }
+                            }
+                            if (settings.tomtomApiKey.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        tomtomInput = ""
+                                        onClearTomTomKey()
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.OverspeedRed),
+                                ) {
+                                    Text("Удалить ключ")
+                                }
+                            }
+
+                            HorizontalDivider(color = CarColors.SurfaceBorder.copy(alpha = 0.5f))
+
+                            SubHeader("База камер и тесты")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onPickSpeedcamFile,
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("Загрузить свой speedcam.txt", maxLines = 1, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = onTestSpeedcamAlert,
+                                    modifier = Modifier.height(44.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("Тест", maxLines = 1)
+                                }
+                            }
+                            if (speedcamInfo.isUserImported) {
+                                OutlinedButton(
+                                    onClick = onResetSpeedcamDemo,
+                                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("Вернуть встроенную базу РФ")
+                                }
+                            }
+                            SwitchRow(
+                                title = "Демо GPS-маршрут",
+                                subtitle = "Симуляция движения для теста в помещении",
+                                checked = settings.demoGpsEnabled,
+                                onCheckedChange = onToggleDemoGps,
+                            )
+
+                            HorizontalDivider(color = CarColors.SurfaceBorder.copy(alpha = 0.5f))
+
+                            SubHeader("FM-радио диагностика")
+                            OutlinedButton(
+                                onClick = onOpenRadioDiagnostics,
+                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Диагностика broadcast'ов", maxLines = 1)
+                            }
+
+                            HorizontalDivider(color = CarColors.SurfaceBorder.copy(alpha = 0.5f))
+
+                            SubHeader("Разрешения и система")
+                            PermissionRow(
+                                title = "Геолокация (GPS / скорость / камеры)",
+                                granted = hasLocationPermission,
+                                actionLabel = "Выдать",
+                                onClick = onRequestLocationPermission,
+                            )
+                            PermissionRow(
+                                title = "Уведомления",
+                                granted = hasNotificationPermission,
+                                actionLabel = "Выдать",
+                                onClick = onRequestNotificationPermission,
+                            )
+                            PermissionRow(
+                                title = "Системная яркость",
+                                granted = hasWriteSettings,
+                                actionLabel = "Открыть",
+                                onClick = onOpenWriteSettings,
+                            )
+                            PermissionRow(
+                                title = "Лаунчер по умолчанию (HOME)",
+                                granted = isDefaultHome,
+                                actionLabel = "Выбрать",
+                                onClick = onOpenHomeSettings,
+                            )
+                            OutlinedButton(
+                                onClick = onReopenOnboarding,
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Мастер настройки заново")
+                            }
                         }
                     }
                 }
@@ -799,6 +882,16 @@ private fun SectionCard(
         )
         content()
     }
+}
+
+@Composable
+private fun SubHeader(text: String) {
+    Text(
+        text = text,
+        color = CarColors.TextSecondary,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+    )
 }
 
 @Composable

@@ -97,6 +97,54 @@ class SpeedcamRepository(private val context: Context) {
         }
     }
 
+    suspend fun importFromBytes(bytes: ByteArray, displayName: String): Result<SpeedcamDatasetInfo> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(bytes.isNotEmpty()) { "Файл пустой" }
+                val cleanName = displayName.trim().ifBlank { "speedcam.txt" }
+                val tempFile = File(context.filesDir, "speedcam_user.txt.tmp")
+                try {
+                    val buffered = BufferedInputStream(bytes.inputStream())
+                    buffered.mark(2)
+                    val b0 = buffered.read()
+                    val b1 = buffered.read()
+                    buffered.reset()
+                    val isGzip = (b0 == 0x1F && b1 == 0x8B) ||
+                        cleanName.endsWith(".gz", ignoreCase = true)
+                    val decoded = if (isGzip) GZIPInputStream(buffered) else buffered
+                    decoded.use { inStream ->
+                        tempFile.outputStream().buffered().use { outStream ->
+                            inStream.copyTo(outStream)
+                        }
+                    }
+
+                    val parsed = tempFile.bufferedReader(Charsets.UTF_8).use { reader ->
+                        SpeedcamParser.parse(reader)
+                    }
+                    require(parsed.isNotEmpty()) { "В файле не найдено валидных записей камер" }
+                    val filtered = parsed.filter { it.type.isCamera }.ifEmpty { parsed }
+
+                    if (userFile.exists()) userFile.delete()
+                    if (!tempFile.renameTo(userFile)) {
+                        tempFile.copyTo(userFile, overwrite = true)
+                        tempFile.delete()
+                    }
+
+                    val info = SpeedcamDatasetInfo(
+                        count = filtered.size,
+                        sourceName = cleanName,
+                        isUserImported = true,
+                    )
+                    _index.value = SpeedcamSpatialIndex(filtered)
+                    _datasetInfo.value = info
+                    info
+                } catch (e: Exception) {
+                    if (tempFile.exists()) tempFile.delete()
+                    throw e
+                }
+            }
+        }
+
     suspend fun clearImportedDataset() = withContext(Dispatchers.IO) {
         if (userFile.exists()) userFile.delete()
         loadDefaultDataset()

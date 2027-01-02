@@ -34,25 +34,40 @@ class SpeedcamAlertEngine(
         overspeedThresholdKmh: Int,
         nowMs: Long,
         voiceMarginKmh: Int = 10,
+        routeCameras: List<RouteCameraMatch>? = null,
+        carDistAlongRouteMeters: Double = Double.NaN,
     ): ActiveSpeedcamAlert? {
-        if (index.size == 0) return null
-        if (speedKmh < minMovingSpeedKmh || !carBearingDeg.isFinite()) return null
-
-        val nearby = index.queryNearby(carLat, carLon, alertRadiusMeters)
-        if (nearby.isEmpty()) return null
+        if (speedKmh < minMovingSpeedKmh) return null
 
         var bestCamera: Speedcam? = null
         var bestDistance = Double.MAX_VALUE
 
-        for (cam in nearby) {
-            if (!cam.type.isCamera) continue
-            if (!GeoMath.matchesCameraDirection(carBearingDeg, cam, directionToleranceDeg)) continue
-            if (!GeoMath.isCameraAhead(carLat, carLon, carBearingDeg, cam, forwardConeDeg)) continue
+        if (routeCameras != null && carDistAlongRouteMeters.isFinite()) {
+            for (match in routeCameras) {
+                val delta = match.distAlongRouteMeters - carDistAlongRouteMeters
+                if (delta < 0.0 || delta > alertRadiusMeters) continue
+                if (delta < bestDistance) {
+                    bestDistance = delta
+                    bestCamera = match.camera
+                }
+            }
+        } else {
+            if (index.size == 0) return null
+            if (!carBearingDeg.isFinite()) return null
 
-            val dist = GeoMath.distanceMeters(carLat, carLon, cam.latitude, cam.longitude)
-            if (dist < bestDistance) {
-                bestDistance = dist
-                bestCamera = cam
+            val nearby = index.queryNearby(carLat, carLon, alertRadiusMeters)
+            if (nearby.isEmpty()) return null
+
+            for (cam in nearby) {
+                if (!cam.type.isCamera) continue
+                if (!GeoMath.matchesCameraDirection(carBearingDeg, cam, directionToleranceDeg)) continue
+                if (!GeoMath.isCameraAhead(carLat, carLon, carBearingDeg, cam, forwardConeDeg)) continue
+
+                val dist = GeoMath.distanceMeters(carLat, carLon, cam.latitude, cam.longitude)
+                if (dist < bestDistance) {
+                    bestDistance = dist
+                    bestCamera = cam
+                }
             }
         }
 

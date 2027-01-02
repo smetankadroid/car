@@ -104,6 +104,73 @@ class SpeedcamSpatialIndex(
         return result.subList(0, maxCount).toList()
     }
 
+    /**
+     * Collects all real cameras from spatial grid buckets touched by the polyline corridor,
+     * deduplicated by camera id.
+     */
+    fun queryPolylineCells(
+        lats: DoubleArray,
+        lons: DoubleArray,
+        marginMeters: Double = 60.0,
+    ): List<Speedcam> {
+        if (buckets.isEmpty() || lats.isEmpty() || lats.size != lons.size) return emptyList()
+
+        val visitedCells = HashSet<Long>()
+        val latPad = marginMeters / METERS_PER_DEG_LAT
+
+        if (lats.size == 1) {
+            val lat = lats[0]
+            val lon = lons[0]
+            val cosLat = abs(cos(Math.toRadians(lat))).coerceAtLeast(0.05)
+            val lonPad = marginMeters / (METERS_PER_DEG_LAT * cosLat)
+            for (cLat in latToCell(lat - latPad)..latToCell(lat + latPad)) {
+                for (cLon in lonToCell(lon - lonPad)..lonToCell(lon + lonPad)) {
+                    visitedCells.add(cellKey(cLat, cLon))
+                }
+            }
+        } else {
+            for (i in 0 until lats.lastIndex) {
+                val aLat = lats[i]
+                val aLon = lons[i]
+                val bLat = lats[i + 1]
+                val bLon = lons[i + 1]
+                val segLen = GeoMath.distanceMeters(aLat, aLon, bLat, bLon)
+                val steps = ceil(segLen / 1_500.0).toInt().coerceAtLeast(1)
+                for (s in 0 until steps) {
+                    val t0 = s.toDouble() / steps
+                    val t1 = (s + 1).toDouble() / steps
+                    val lat0 = aLat + (bLat - aLat) * t0
+                    val lon0 = aLon + (bLon - aLon) * t0
+                    val lat1 = aLat + (bLat - aLat) * t1
+                    val lon1 = aLon + (bLon - aLon) * t1
+                    val minLat = minOf(lat0, lat1) - latPad
+                    val maxLat = maxOf(lat0, lat1) + latPad
+                    val cosLat = abs(cos(Math.toRadians((lat0 + lat1) * 0.5))).coerceAtLeast(0.05)
+                    val lonPad = marginMeters / (METERS_PER_DEG_LAT * cosLat)
+                    val minLon = minOf(lon0, lon1) - lonPad
+                    val maxLon = maxOf(lon0, lon1) + lonPad
+                    for (cLat in latToCell(minLat)..latToCell(maxLat)) {
+                        for (cLon in lonToCell(minLon)..lonToCell(maxLon)) {
+                            visitedCells.add(cellKey(cLat, cLon))
+                        }
+                    }
+                }
+            }
+        }
+
+        val seenIds = HashSet<Long>()
+        val result = ArrayList<Speedcam>(32)
+        for (key in visitedCells) {
+            val list = buckets[key] ?: continue
+            for (cam in list) {
+                if (cam.type.isCamera && seenIds.add(cam.id)) {
+                    result.add(cam)
+                }
+            }
+        }
+        return result
+    }
+
     private fun latToCell(lat: Double): Int = floor(lat / cellDeg).toInt()
     private fun lonToCell(lon: Double): Int = floor(lon / cellDeg).toInt()
 

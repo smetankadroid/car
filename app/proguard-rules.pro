@@ -42,3 +42,7 @@
 
 # Palette
 -keep class androidx.palette.** { *; }
+
+# Remote Phone Setup DTOs & ZXing QR
+-keep class com.rk3326.carlauncher.core.remote.** { *; }
+-dontwarn com.google.zxing.**

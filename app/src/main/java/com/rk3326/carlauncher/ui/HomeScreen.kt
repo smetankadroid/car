@@ -45,6 +45,7 @@ import com.rk3326.carlauncher.ui.overlays.AppsSheet
 import com.rk3326.carlauncher.ui.overlays.BrightnessPopup
 import com.rk3326.carlauncher.ui.overlays.LibrarySheet
 import com.rk3326.carlauncher.ui.overlays.OfflineMapsSheet
+import com.rk3326.carlauncher.ui.overlays.PhoneSetupDialog
 import com.rk3326.carlauncher.ui.overlays.OnboardingWizard
 import com.rk3326.carlauncher.ui.overlays.PlaceSearchSheet
 import com.rk3326.carlauncher.ui.overlays.RadioDiagnosticsDialog
@@ -118,6 +119,7 @@ fun HomeScreen(
     val trackCacheStats by viewModel.trackCacheStats.collectAsStateWithLifecycle()
     val likedDownloadProgress by viewModel.likedDownloadProgress.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val phoneSetupState by viewModel.phoneSetupState.collectAsStateWithLifecycle()
 
     val isLiked = remember(currentTrack?.id, likedIds) {
         currentTrack?.id?.let { it in likedIds } ?: false
@@ -141,6 +143,7 @@ fun HomeScreen(
     var showLibrary by remember { mutableStateOf(false) }
     var libraryInitialSection by remember { mutableStateOf(MusicFeedSection.MY_WAVE) }
     var showSettings by remember { mutableStateOf(false) }
+    var showPhoneSetup by remember { mutableStateOf(false) }
     var showRadioDiagnostics by remember { mutableStateOf(false) }
     var showPlaceSearch by remember { mutableStateOf(false) }
     var searchForWaypoint by remember { mutableStateOf(false) }
@@ -153,11 +156,12 @@ fun HomeScreen(
     BackHandler(
         enabled = !showOnboarding && (
             showBrightness || showWeather || showApps || showLibrary ||
-                showSettings || showRadioDiagnostics || showPlaceSearch || showOfflineMaps
+                showSettings || showPhoneSetup || showRadioDiagnostics || showPlaceSearch || showOfflineMaps
             ),
     ) {
         when {
             showRadioDiagnostics -> showRadioDiagnostics = false
+            showPhoneSetup -> showPhoneSetup = false
             showOfflineMaps -> showOfflineMaps = false
             showSettings -> showSettings = false
             showPlaceSearch -> {
@@ -429,6 +433,10 @@ fun HomeScreen(
                 hasNotificationPermission = hasNotificationPermission,
                 hasWriteSettings = hasWriteSettings,
                 isDefaultHome = isDefaultHome,
+                onOpenPhoneSetup = {
+                    showSettings = false
+                    showPhoneSetup = true
+                },
                 onSaveToken = { token -> viewModel.saveAndVerifyYandexToken(token) },
                 onLogoutYandex = { viewModel.setYandexToken("") },
                 onToggleAutoPlayMusic = { enabled -> viewModel.setAutoPlayMusicOnStart(enabled) },
@@ -455,8 +463,6 @@ fun HomeScreen(
                 onToggleFullscreen = { viewModel.setFullscreen(it) },
                 onToggleMcuDim = { viewModel.setMcuDimEnabled(it, activity?.window) },
                 onChangeDayNightMode = { viewModel.setDayNightMode(it) },
-                onChangeDayMapStyle = { viewModel.setDayMapStyle(it) },
-                onChangeNightMapStyle = { viewModel.setNightMapStyle(it) },
                 onToggleAutoBrightnessSolar = { viewModel.setAutoBrightnessSolar(it) },
                 onSelectStockRadioPackage = { pkg -> viewModel.setStockRadioPackage(pkg) },
                 onOpenRadioDiagnostics = {
@@ -482,6 +488,16 @@ fun HomeScreen(
                 onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
                 onOpenHomeSettings = { PermissionHelper.openHomeLauncherSettings(context) },
                 onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showPhoneSetup) {
+            PhoneSetupDialog(
+                state = phoneSetupState,
+                showBackButton = settings.fullscreenImmersive,
+                onStartServer = { viewModel.startPhoneSetupServer() },
+                onStopServer = { viewModel.stopPhoneSetupServer() },
+                onDismiss = { showPhoneSetup = false },
             )
         }
 
