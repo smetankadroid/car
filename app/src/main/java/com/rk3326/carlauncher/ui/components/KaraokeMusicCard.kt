@@ -97,8 +97,8 @@ fun KaraokeMusicCard(
         val cardCorner = if (compact) 24.dp else 28.dp
         val hPad = if (compact) 12.dp else 16.dp
         val vPad = if (compact) 10.dp else 14.dp
-        val actionBtnSize = if (compact) 40.dp else 46.dp
-        val actionIconSize = if (compact) 20.dp else 22.dp
+        val actionBtnSize = if (compact) 34.dp else 38.dp
+        val actionIconSize = if (compact) 18.dp else 20.dp
         val seekHeight = if (compact) 34.dp else 44.dp
         val timerSize = if (compact) 13.sp else 15.sp
         val strokeDp = if (compact) 4.5.dp else 5.5.dp
@@ -142,7 +142,6 @@ fun KaraokeMusicCard(
                             track = track,
                             compact = compact,
                             isDemoMode = isDemoMode,
-                            karaokeEnabled = karaokeEnabled,
                             btnSize = actionBtnSize,
                             iconSize = actionIconSize,
                             onOpenLibrary = onOpenLibrary,
@@ -169,8 +168,6 @@ fun KaraokeMusicCard(
                         compact = compact,
                         isDemoMode = isDemoMode,
                         hasLyrics = hasLyrics,
-                        isLyricsLoading = isLyricsLoading,
-                        karaokeEnabled = karaokeEnabled,
                         btnSize = actionBtnSize,
                         iconSize = actionIconSize,
                         onOpenLibrary = onOpenLibrary,
@@ -268,7 +265,6 @@ private fun KaraokeCompactHeader(
     track: Track?,
     compact: Boolean,
     isDemoMode: Boolean,
-    karaokeEnabled: Boolean,
     btnSize: Dp,
     iconSize: Dp,
     onOpenLibrary: () -> Unit,
@@ -330,20 +326,18 @@ private fun KaraokeCompactHeader(
             }
         }
         Spacer(modifier = Modifier.width(6.dp))
-        CircularTonalButton(
-            active = karaokeEnabled,
-            btnSize = btnSize,
-            iconSize = iconSize,
+        LabeledMusicChip(
+            icon = Icons.Rounded.Album,
+            label = "Обложка",
+            active = false,
+            compact = compact,
             onClick = onToggleKaraoke,
-            isKaraokeButton = true,
         )
         Spacer(modifier = Modifier.width(6.dp))
-        CircularTonalButton(
-            active = false,
+        CircularLibraryButton(
             btnSize = btnSize,
             iconSize = iconSize,
             onClick = onOpenLibrary,
-            isKaraokeButton = false,
         )
     }
 }
@@ -354,8 +348,6 @@ private fun CoverShowcaseView(
     compact: Boolean,
     isDemoMode: Boolean,
     hasLyrics: Boolean,
-    isLyricsLoading: Boolean,
-    karaokeEnabled: Boolean,
     btnSize: Dp,
     iconSize: Dp,
     onOpenLibrary: () -> Unit,
@@ -390,7 +382,7 @@ private fun CoverShowcaseView(
             )
         }
 
-        // Balanced bottom metadata + circular controls row
+        // Balanced bottom metadata + crystal-clear controls row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -436,50 +428,95 @@ private fun CoverShowcaseView(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            CircularTonalButton(
-                active = karaokeEnabled && (hasLyrics || isLyricsLoading),
-                btnSize = btnSize,
-                iconSize = iconSize,
-                onClick = onToggleKaraoke,
-                isKaraokeButton = true,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            CircularTonalButton(
-                active = false,
-                btnSize = btnSize,
-                iconSize = iconSize,
-                onClick = onOpenLibrary,
-                isKaraokeButton = false,
-            )
+            if (hasLyrics) {
+                LabeledMusicChip(
+                    icon = Icons.Rounded.Lyrics,
+                    label = "Текст",
+                    active = true,
+                    compact = compact,
+                    onClick = onToggleKaraoke,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                CircularLibraryButton(
+                    btnSize = btnSize,
+                    iconSize = iconSize,
+                    onClick = onOpenLibrary,
+                )
+            } else {
+                LabeledMusicChip(
+                    icon = Icons.Rounded.LibraryMusic,
+                    label = "Музыка",
+                    active = false,
+                    compact = compact,
+                    onClick = onOpenLibrary,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun CircularTonalButton(
+private fun LabeledMusicChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
     active: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    val trackColors = LocalTrackColors.current
+    val height = if (compact) 34.dp else 38.dp
+    val bg = if (active) trackColors.accent.copy(alpha = 0.22f) else Color(0x18FFFFFF)
+    val fg = if (active) trackColors.accent else CarColors.TextPrimary
+    Row(
+        modifier = Modifier
+            .height(height)
+            .clip(RoundedCornerShape(height / 2))
+            .background(bg)
+            .border(
+                1.dp,
+                if (active) trackColors.accent.copy(alpha = 0.55f) else Color(0x1EFFFFFF),
+                RoundedCornerShape(height / 2),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (compact) 10.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = fg,
+            modifier = Modifier.size(if (compact) 16.dp else 18.dp),
+        )
+        Text(
+            text = label,
+            color = fg,
+            fontSize = if (compact) 12.sp else 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun CircularLibraryButton(
     btnSize: Dp,
     iconSize: Dp,
     onClick: () -> Unit,
-    isKaraokeButton: Boolean,
 ) {
-    val trackColors = LocalTrackColors.current
     Box(
         modifier = Modifier
             .size(btnSize)
             .clip(CircleShape)
-            .background(if (active) trackColors.accent.copy(alpha = 0.22f) else Color(0x18FFFFFF))
+            .background(Color(0x18FFFFFF))
+            .border(1.dp, Color(0x1EFFFFFF), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = if (isKaraokeButton) {
-                if (active) Icons.Rounded.Lyrics else Icons.Rounded.Album
-            } else {
-                Icons.Rounded.LibraryMusic
-            },
-            contentDescription = if (isKaraokeButton) "Переключить караоке" else "Яндекс.Музыка",
-            tint = if (active) trackColors.accent else CarColors.TextSecondary,
+            imageVector = Icons.Rounded.LibraryMusic,
+            contentDescription = "Яндекс.Музыка",
+            tint = CarColors.TextSecondary,
             modifier = Modifier.size(iconSize),
         )
     }

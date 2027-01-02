@@ -41,9 +41,10 @@ interface MapController {
         alternativeRoutes: List<List<RoutePoint>> = emptyList(),
         destination: RoutePoint? = null,
     )
+    fun updatePreviewRouteBadges(routes: List<NavigationRoute>, selectedIndex: Int)
     fun updatePickedPoint(point: PickedMapPoint?)
     fun setNavigationActive(active: Boolean)
-    fun fitRoutesOverview(routes: List<NavigationRoute>, carLocation: CarLocation?)
+    fun fitRoutesOverview(routes: List<NavigationRoute>, carLocation: CarLocation?, isPreview: Boolean = false)
     fun enterNavigationCamera()
     fun recenter()
     fun toggleFollowMode(): CameraFollowMode

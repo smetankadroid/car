@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.LruCache
 import com.rk3326.carlauncher.core.navigation.NavigationRoute
@@ -48,9 +49,11 @@ import kotlin.math.abs
  * - Strictly 2D (`tilt = 0`, tilt gestures disabled, pitch clamped to `0.0`).
  * - Supports OpenFreeMap Dark/Bright vector styles, TomTom Night/Day raster tiles (with key),
  *   ArcGIS Dark Gray raster, and OSM Day raster.
- * - Optional live TomTom traffic flow + incidents raster overlays placed underneath routes & markers.
- * - Multi-route rendering, lower-third navigator camera padding, speed-adaptive zoom,
- *   stationary camera jitter guard, overview fitting, destination pin, and tap picking.
+ * - Live traffic overlay: reprojected Yandex flow+events inside Russia/CIS (no key required),
+ *   TomTom Flow+Incidents outside Russia/CIS when a TomTom key is set.
+ * - Multi-route rendering with on-map ETA/delta badges, tap-to-select alternative routes,
+ *   lower-third navigator camera padding, speed-adaptive zoom, stationary jitter guard,
+ *   overview fitting, destination pin, and tap picking.
  */
 class MapLibreMapController(
     private val context: Context,
@@ -58,6 +61,7 @@ class MapLibreMapController(
     private val onFollowStateChanged: (CameraFollowMode, Boolean) -> Unit = { _, _ -> },
     private val onMapTap: (Double, Double) -> Unit = { _, _ -> },
     private val onMapLongPress: (Double, Double) -> Unit = { _, _ -> },
+    private val onPreviewRouteTapped: (Int) -> Unit = {},
 ) : MapController {
 
     private var map: MapLibreMap? = null
@@ -69,6 +73,7 @@ class MapLibreMapController(
     private var trafficEnabled: Boolean = false
     private var incidentsEnabled: Boolean = true
     private var appliedTrafficSignature: String = ""
+    private var lastUseYandexTraffic: Boolean = true
 
     private var lastCarLocation: CarLocation? = null
     private var lastSpeedcams: List<Speedcam> = emptyList()
@@ -76,6 +81,9 @@ class MapLibreMapController(
     private var lastAltRoutes: List<List<RoutePoint>> = emptyList()
     private var lastRouteDestination: RoutePoint? = null
     private var lastPickedPoint: PickedMapPoint? = null
+    private var lastPreviewRoutes: List<NavigationRoute> = emptyList()
+    private var lastPreviewSelectedIndex: Int = 0
+    private var lastBadgePlacements: List<RouteBadgePlacement> = emptyList()
 
     private var isNavigationActive: Boolean = false
     private var lastManualZoomOrPanMs: Long = 0L
@@ -158,6 +166,9 @@ class MapLibreMapController(
             }
 
             libreMap.addOnMapClickListener { latLng ->
+                if (handlePreviewRouteTap(libreMap, latLng)) {
+                    return@addOnMapClickListener true
+                }
                 onMapTap(latLng.latitude, latLng.longitude)
                 true
             }
@@ -177,6 +188,12 @@ class MapLibreMapController(
         val libreMap = map ?: return
 
         val style = libreMap.style ?: return
+        val useYandex = YandexTrafficTileMath.isYandexTrafficRegion(location.latitude, location.longitude)
+        if (useYandex != lastUseYandexTraffic) {
+            lastUseYandexTraffic = useYandex
+            syncTrafficLayer(style)
+        }
+
         val carSource = style.getSourceAs<GeoJsonSource>(CAR_SOURCE_ID)
         if (carSource != null) {
             val feature = Feature.fromGeometry(Point.fromLngLat(location.longitude, location.latitude))
@@ -290,6 +307,93 @@ class MapLibreMapController(
         renderDestinationPin(style)
     }
 
+    override fun updatePreviewRouteBadges(routes: List<NavigationRoute>, selectedIndex: Int) {
+        lastPreviewRoutes = routes
+        lastPreviewSelectedIndex = selectedIndex
+        lastBadgePlacements = RouteLabelPlacer.computePlacements(routes, selectedIndex)
+        if (!styleLoaded) return
+        val style = map?.style ?: return
+        renderRouteBadges(style)
+    }
+
+    private fun renderRouteBadges(style: Style) {
+        val source = style.getSourceAs<GeoJsonSource>(ROUTE_LABELS_SOURCE_ID) ?: return
+        val placements = lastBadgePlacements
+        if (placements.isEmpty()) {
+            source.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            return
+        }
+        val features = ArrayList<Feature>(placements.size)
+        for (p in placements) {
+            val badgeId = "route_badge_${p.routeIndex}_${if (p.isSelected) 1 else 0}"
+            style.addImage(badgeId, createRouteBadgeBitmap(p.text, p.isSelected))
+            val feature = Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat))
+            feature.addStringProperty("badge", badgeId)
+            features.add(feature)
+        }
+        source.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
+    private fun handlePreviewRouteTap(libreMap: MapLibreMap, latLng: LatLng): Boolean {
+        if (isNavigationActive || lastPreviewRoutes.size <= 1) return false
+        val d = context.resources.displayMetrics.density
+        val tapPx = libreMap.projection.toScreenLocation(latLng)
+
+        // 1. Check badge pills first (generous 36dp tap target)
+        val badgeThreshold = 36f * d
+        var bestBadgeIdx = -1
+        var bestBadgeDist = badgeThreshold
+        for (p in lastBadgePlacements) {
+            val pPx = libreMap.projection.toScreenLocation(LatLng(p.lat, p.lon))
+            val dx = tapPx.x - pPx.x
+            val dy = tapPx.y - pPx.y
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (dist <= bestBadgeDist) {
+                bestBadgeDist = dist
+                bestBadgeIdx = p.routeIndex
+            }
+        }
+        if (bestBadgeIdx >= 0 && bestBadgeIdx != lastPreviewSelectedIndex) {
+            onPreviewRouteTapped(bestBadgeIdx)
+            return true
+        }
+
+        // 2. Check sampled polyline vertices of alternative routes (26dp threshold)
+        val lineThreshold = 26f * d
+        var bestAltIdx = -1
+        var bestAltDist = lineThreshold
+        var bestSelectedDist = Float.MAX_VALUE
+
+        for (idx in lastPreviewRoutes.indices) {
+            val geom = lastPreviewRoutes[idx].geometry
+            if (geom.isEmpty()) continue
+            val step = (geom.size / 40).coerceAtLeast(1)
+            var minDist = Float.MAX_VALUE
+            var i = 0
+            while (i < geom.size) {
+                val pt = geom[i]
+                val pPx = libreMap.projection.toScreenLocation(LatLng(pt.lat, pt.lon))
+                val dx = tapPx.x - pPx.x
+                val dy = tapPx.y - pPx.y
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                if (dist < minDist) minDist = dist
+                i += step
+            }
+            if (idx == lastPreviewSelectedIndex) {
+                bestSelectedDist = minDist
+            } else if (minDist <= bestAltDist) {
+                bestAltDist = minDist
+                bestAltIdx = idx
+            }
+        }
+
+        if (bestAltIdx >= 0 && bestAltDist <= bestSelectedDist + 6f * d) {
+            onPreviewRouteTapped(bestAltIdx)
+            return true
+        }
+        return false
+    }
+
     override fun updatePickedPoint(point: PickedMapPoint?) {
         lastPickedPoint = point
         if (!styleLoaded) return
@@ -306,7 +410,11 @@ class MapLibreMapController(
         }
     }
 
-    override fun fitRoutesOverview(routes: List<NavigationRoute>, carLocation: CarLocation?) {
+    override fun fitRoutesOverview(
+        routes: List<NavigationRoute>,
+        carLocation: CarLocation?,
+        isPreview: Boolean,
+    ) {
         val libreMap = map ?: return
         val builder = LatLngBounds.Builder()
         var count = 0
@@ -342,8 +450,32 @@ class MapLibreMapController(
         onFollowStateChanged(followMode, false)
         runCatching {
             val bounds = builder.build()
+            val d = context.resources.displayMetrics.density
+            val vw = mapView.width
+            val vh = mapView.height
+            var left: Int
+            var top: Int
+            var right: Int
+            var bottom: Int
+            if (isPreview) {
+                left = (30f * d).toInt()
+                right = (30f * d).toInt()
+                top = (58f * d).toInt()
+                bottom = maxOf((116f * d).toInt(), (vh * 0.30f).toInt())
+            } else {
+                left = (36f * d).toInt()
+                right = (56f * d).toInt()
+                top = (76f * d).toInt()
+                bottom = (86f * d).toInt()
+            }
+            if (vw > 0 && vh > 0) {
+                left = left.coerceAtMost(vw / 4)
+                right = right.coerceAtMost(vw / 4)
+                top = top.coerceAtMost(vh / 3)
+                bottom = bottom.coerceAtMost((vh * 0.45f).toInt())
+            }
             libreMap.animateCamera(
-                CameraUpdateFactory.newLatLngBounds(bounds, 64, 96, 96, 220),
+                CameraUpdateFactory.newLatLngBounds(bounds, left, top, right, bottom),
                 500,
             )
         }
@@ -469,12 +601,60 @@ class MapLibreMapController(
 
     private fun syncTrafficLayer(style: Style) {
         val isDay = currentStylePref.isDay
+        val useYandex = lastCarLocation?.let {
+            YandexTrafficTileMath.isYandexTrafficRegion(it.latitude, it.longitude)
+        } ?: true
+        lastUseYandexTraffic = useYandex
+
+        if (useYandex) {
+            val showAny = trafficEnabled || incidentsEnabled
+            val layers = when {
+                trafficEnabled && incidentsEnabled -> "trf,trfe"
+                trafficEnabled -> "trf"
+                incidentsEnabled -> "trfe"
+                else -> ""
+            }
+            val theme = if (isDay) "light" else "dark"
+            val signature = if (showAny) "yandex|$theme|$layers" else ""
+            val layerPresent = !showAny || style.getLayer(TRAFFIC_LAYER_ID) != null
+            if (signature == appliedTrafficSignature && layerPresent) {
+                return
+            }
+            appliedTrafficSignature = signature
+
+            runCatching { style.removeLayer(INCIDENTS_LAYER_ID) }
+            runCatching { style.removeSource(INCIDENTS_SOURCE_ID) }
+            runCatching { style.removeLayer(TRAFFIC_LAYER_ID) }
+            runCatching { style.removeSource(TRAFFIC_SOURCE_ID) }
+
+            if (showAny) {
+                runCatching {
+                    val proxyUrl = "https://${YandexTrafficTileInterceptor.PROXY_HOST}/yandex/$theme/$layers/{z}/{x}/{y}.png"
+                    val tileSet = TileSet("2.1.0", proxyUrl).apply {
+                        minZoom = 6f
+                        maxZoom = 17f
+                    }
+                    style.addSource(RasterSource(TRAFFIC_SOURCE_ID, tileSet, 256))
+                    val trafficLayer = RasterLayer(TRAFFIC_LAYER_ID, TRAFFIC_SOURCE_ID).withProperties(
+                        PropertyFactory.rasterOpacity(0.92f),
+                        PropertyFactory.rasterFadeDuration(120f),
+                    )
+                    if (style.getLayer(ALT_ROUTE_CASING_LAYER_ID) != null) {
+                        style.addLayerBelow(trafficLayer, ALT_ROUTE_CASING_LAYER_ID)
+                    } else {
+                        style.addLayer(trafficLayer)
+                    }
+                }
+            }
+            return
+        }
+
         val flowStyle = if (isDay) "relative0" else "relative0-dark"
         val incidentStyle = if (isDay) "s0" else "s0-dark"
         val showFlow = trafficEnabled && trafficApiKey.isNotBlank()
         val showIncidents = incidentsEnabled && trafficApiKey.isNotBlank()
         val signature = if (showFlow || showIncidents) {
-            "$flowStyle|$showFlow|$incidentStyle|$showIncidents|$trafficApiKey"
+            "tomtom|$flowStyle|$showFlow|$incidentStyle|$showIncidents|$trafficApiKey"
         } else {
             ""
         }
@@ -589,28 +769,28 @@ class MapLibreMapController(
             ensureSpeedSignImage(style, 60)
             ensureSpeedSignImage(style, 80)
 
-            // Alternative routes beneath active route
+            // Alternative routes beneath active route (high-contrast silver-blue)
             style.addSource(GeoJsonSource(ALT_ROUTE_SOURCE_ID))
             style.addLayer(
                 LineLayer(ALT_ROUTE_CASING_LAYER_ID, ALT_ROUTE_SOURCE_ID).withProperties(
                     PropertyFactory.lineColor("#0C1524"),
-                    PropertyFactory.lineWidth(8.5f),
+                    PropertyFactory.lineWidth(9.5f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    PropertyFactory.lineOpacity(0.75f),
+                    PropertyFactory.lineOpacity(0.85f),
                 ),
             )
             style.addLayer(
                 LineLayer(ALT_ROUTE_LINE_LAYER_ID, ALT_ROUTE_SOURCE_ID).withProperties(
-                    PropertyFactory.lineColor("#556985"),
-                    PropertyFactory.lineWidth(5.5f),
+                    PropertyFactory.lineColor("#9DB2CE"),
+                    PropertyFactory.lineWidth(6.0f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    PropertyFactory.lineOpacity(0.9f),
+                    PropertyFactory.lineOpacity(0.92f),
                 ),
             )
 
-            // Active route line below speedcams & car puck
+            // Active route line below badges, destination pin, speedcams & car puck
             style.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
             style.addLayer(
                 LineLayer(ROUTE_CASING_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
@@ -628,6 +808,17 @@ class MapLibreMapController(
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                     PropertyFactory.lineOpacity(0.98f),
+                ),
+            )
+
+            // On-map route ETA / delta badges during multi-route preview
+            style.addSource(GeoJsonSource(ROUTE_LABELS_SOURCE_ID))
+            style.addLayer(
+                SymbolLayer(ROUTE_LABELS_LAYER_ID, ROUTE_LABELS_SOURCE_ID).withProperties(
+                    PropertyFactory.iconImage(Expression.get("badge")),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(1.0f),
                 ),
             )
 
@@ -665,7 +856,7 @@ class MapLibreMapController(
                 ),
             )
 
-            // Live TomTom traffic flow overlay right below alt route casing
+            // Live traffic overlay right below alt route casing
             syncTrafficLayer(style)
 
             styleLoaded = true
@@ -673,6 +864,7 @@ class MapLibreMapController(
             lastCarLocation?.let { updateCarLocation(it, animate = false) }
             updateVisibleSpeedcams(lastSpeedcams)
             updateRoutes(lastPrimaryRoute, lastAltRoutes, lastRouteDestination)
+            updatePreviewRouteBadges(lastPreviewRoutes, lastPreviewSelectedIndex)
             updatePickedPoint(lastPickedPoint)
         }
     }
@@ -786,6 +978,46 @@ class MapLibreMapController(
         return bmp
     }
 
+    private fun createRouteBadgeBitmap(text: String, isSelected: Boolean): Bitmap {
+        val d = context.resources.displayMetrics.density
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isSelected) Color.WHITE else Color.rgb(232, 240, 250)
+            textSize = 12f * d
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val hPad = 10f * d
+        val vPad = 6f * d
+        val textW = textPaint.measureText(text)
+        val fm = textPaint.fontMetrics
+        val textH = fm.descent - fm.ascent
+        val strokeW = 1.6f * d
+        val w = (textW + hPad * 2f + strokeW * 2f).toInt().coerceAtLeast(32)
+        val h = (textH + vPad * 2f + strokeW * 2f).toInt().coerceAtLeast(24)
+
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val rect = RectF(strokeW, strokeW, w - strokeW, h - strokeW)
+        val radius = h / 2f
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isSelected) Color.rgb(25, 140, 255) else Color.argb(242, 22, 32, 48)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(rect, radius, radius, bgPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isSelected) Color.WHITE else Color.rgb(157, 178, 206)
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+        }
+        canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+        val baseline = h / 2f - (fm.descent + fm.ascent) / 2f
+        canvas.drawText(text, w / 2f, baseline, textPaint)
+        return bmp
+    }
+
     companion object {
         private const val DEFAULT_ZOOM = 15.2
         private const val NAV_ZOOM = 16.8
@@ -801,6 +1033,8 @@ class MapLibreMapController(
         private const val ROUTE_SOURCE_ID = "route-source"
         private const val ROUTE_CASING_LAYER_ID = "route-casing-layer"
         private const val ROUTE_LINE_LAYER_ID = "route-line-layer"
+        private const val ROUTE_LABELS_SOURCE_ID = "route-labels-source"
+        private const val ROUTE_LABELS_LAYER_ID = "route-labels-layer"
         private const val DEST_SOURCE_ID = "dest-source"
         private const val DEST_LAYER_ID = "dest-layer"
         private const val DEST_PIN_ICON_ID = "dest-pin-icon"
@@ -826,6 +1060,7 @@ class MapLibreMapController(
                 val client = OkHttpClient.Builder()
                     .connectTimeout(12, TimeUnit.SECONDS)
                     .readTimeout(20, TimeUnit.SECONDS)
+                    .addInterceptor(YandexTrafficTileInterceptor())
                     .addInterceptor { chain ->
                         val req = chain.request().newBuilder()
                             .header("User-Agent", MAP_USER_AGENT)

@@ -240,13 +240,13 @@ fun SettingsDialog(
                         }
                         SwitchRow(
                             title = "Слой пробок на карте",
-                            subtitle = "Цветные линии загруженности дорог поверх карты (при наличии ключа)",
+                            subtitle = "В РФ и СНГ работают живые пробки без ключа; за рубежом — TomTom",
                             checked = settings.trafficLayerEnabled,
                             onCheckedChange = onToggleTrafficLayer,
                         )
                         SwitchRow(
                             title = "ДТП, перекрытия и дорожные работы",
-                            subtitle = "Иконки дорожных событий TomTom поверх пробок",
+                            subtitle = "Иконки дорожных событий поверх пробок",
                             checked = settings.incidentsLayerEnabled,
                             onCheckedChange = onToggleIncidentsLayer,
                         )
