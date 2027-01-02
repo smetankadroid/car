@@ -37,6 +37,7 @@ enum class MusicFeedSection(val labelRu: String) {
     LIKED("Мне нравится"),
     PLAYLISTS("Плейлисты"),
     SEARCH("Поиск"),
+    OFFLINE("Офлайн песни"),
 }
 
 enum class WaveStation(val stationId: String, val labelRu: String) {

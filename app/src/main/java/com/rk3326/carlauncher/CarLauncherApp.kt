@@ -19,6 +19,9 @@ import com.rk3326.carlauncher.core.weather.WeatherRepository
 import com.rk3326.carlauncher.core.yandex.MusicRepository
 import com.rk3326.carlauncher.core.yandex.YandexMusicApiClient
 import com.rk3326.carlauncher.core.yandex.YandexMusicRepository
+import com.rk3326.carlauncher.core.cache.TrackCache
+import com.rk3326.carlauncher.core.system.NetworkMonitor
+import com.rk3326.carlauncher.core.update.UpdateChecker
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -38,6 +41,10 @@ class AppContainer(app: Application) {
 
     val yandexApiClient = YandexMusicApiClient(httpClient)
     val musicRepository: MusicRepository = YandexMusicRepository(yandexApiClient)
+
+    val networkMonitor = NetworkMonitor(app).also { it.register() }
+    val trackCache = TrackCache(app, initialLimitMb = 2048)
+    val updateChecker = UpdateChecker(app, httpClient)
 
     val lyricsDiskCache = LyricsDiskCache(File(app.filesDir, "lyrics_cache"), maxEntries = 200)
     val lrcLibClient = LrcLibClient(httpClient)
@@ -65,6 +72,8 @@ class CarLauncherApp : Application() {
     }
 
     override fun onTerminate() {
+        container.networkMonitor.unregister()
+        container.trackCache.release()
         container.speedcamSoundPlayer.release()
         container.voiceNavigator.release()
         super.onTerminate()

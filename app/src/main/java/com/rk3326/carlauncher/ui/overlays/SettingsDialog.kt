@@ -54,6 +54,9 @@ import com.rk3326.carlauncher.core.system.InstalledApp
 import com.rk3326.carlauncher.core.system.LauncherSettings
 import com.rk3326.carlauncher.core.system.MapStylePref
 import com.rk3326.carlauncher.core.weather.SolarTimes
+import com.rk3326.carlauncher.BuildConfig
+import com.rk3326.carlauncher.core.cache.TrackCacheStats
+import com.rk3326.carlauncher.core.update.UpdateUiState
 import com.rk3326.carlauncher.core.yandex.AuthState
 import com.rk3326.carlauncher.ui.theme.CarColors
 import com.rk3326.carlauncher.ui.theme.LocalTrackColors
@@ -69,6 +72,9 @@ fun SettingsDialog(
     tomtomKeyState: TomTomKeyState,
     speedcamInfo: SpeedcamDatasetInfo,
     offlineRegionsCount: Int,
+    trackCacheStats: TrackCacheStats,
+    likedDownloadProgress: Pair<Int, Int>?,
+    updateState: UpdateUiState,
     showBackButton: Boolean,
     hasLocationPermission: Boolean,
     hasNotificationPermission: Boolean,
@@ -100,6 +106,13 @@ fun SettingsDialog(
     onSelectStockRadioPackage: (String) -> Unit,
     onOpenRadioDiagnostics: () -> Unit,
     onOpenOfflineMaps: () -> Unit,
+    onOpenOfflineSongs: () -> Unit,
+    onToggleAutoCacheTracks: (Boolean) -> Unit,
+    onChangeTrackCacheLimitMb: (Int) -> Unit,
+    onDownloadLikedTracks: () -> Unit,
+    onClearTrackCache: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenWriteSettings: () -> Unit,
@@ -606,6 +619,118 @@ fun SettingsDialog(
                                             maxLines = 1,
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    SectionCard(title = "Офлайн песни и кэш") {
+                        val usedMb = (trackCacheStats.usedBytes / (1024L * 1024L)).toInt()
+                        Text(
+                            text = "Сохранено песен: ${trackCacheStats.tracksCount} • Занято: $usedMb МБ из ${settings.trackCacheLimitMb} МБ",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        SwitchRow(
+                            title = "Автокэш песен",
+                            subtitle = "Сохраняет текущую и 2 следующие песни на диск для игры без интернета",
+                            checked = settings.autoCacheTracks,
+                            onCheckedChange = onToggleAutoCacheTracks,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(512 to "512 МБ", 1024 to "1 ГБ", 2048 to "2 ГБ", 4096 to "4 ГБ").forEach { (mb, label) ->
+                                val selected = settings.trackCacheLimitMb == mb
+                                if (selected) {
+                                    Button(
+                                        onClick = { onChangeTrackCacheLimitMb(mb) },
+                                        modifier = Modifier.weight(1f).height(40.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) { Text(label, fontSize = 12.sp, maxLines = 1) }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { onChangeTrackCacheLimitMb(mb) },
+                                        modifier = Modifier.weight(1f).height(40.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) { Text(label, fontSize = 12.sp, maxLines = 1) }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onOpenOfflineSongs,
+                                modifier = Modifier.weight(1f).height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Офлайн песни", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onDownloadLikedTracks,
+                                modifier = Modifier.weight(1f).height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                val label = if (likedDownloadProgress != null) {
+                                    "Стоп (${likedDownloadProgress.first}/${likedDownloadProgress.second})"
+                                } else {
+                                    "Скачать любимые"
+                                }
+                                Text(label, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onClearTrackCache,
+                                modifier = Modifier.height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Очистить", maxLines = 1)
+                            }
+                        }
+                    }
+
+                    SectionCard(title = "Обновления") {
+                        Text(
+                            text = "Установлена версия ${BuildConfig.VERSION_NAME}",
+                            color = CarColors.TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                        val statusText = when (updateState) {
+                            UpdateUiState.Idle -> null
+                            UpdateUiState.Checking -> "Проверка обновлений…"
+                            is UpdateUiState.UpToDate -> "У вас последняя версия (${updateState.version})"
+                            is UpdateUiState.Available -> "Доступна версия ${updateState.release.version}" +
+                                if (updateState.release.notes.isNotBlank()) "\n${updateState.release.notes.take(260)}" else ""
+                            is UpdateUiState.Downloading -> "Загрузка ${updateState.release.version}… По готовности нажмите на уведомление."
+                            is UpdateUiState.Error -> updateState.message
+                        }
+                        if (statusText != null) {
+                            Text(
+                                text = statusText,
+                                color = CarColors.TextPrimary,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                modifier = Modifier.weight(1f).height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Проверить обновления", maxLines = 1)
+                            }
+                            if (updateState is UpdateUiState.Available) {
+                                Button(
+                                    onClick = onDownloadUpdate,
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("Скачать ${updateState.release.version}", maxLines = 1)
                                 }
                             }
                         }

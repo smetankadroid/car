@@ -1,5 +1,10 @@
 package com.rk3326.carlauncher.ui
 
+import com.rk3326.carlauncher.core.cache.TrackCache
+import com.rk3326.carlauncher.core.cache.TrackCacheStats
+import com.rk3326.carlauncher.core.update.UpdateUiState
+import com.rk3326.carlauncher.BuildConfig
+import org.maplibre.android.MapLibre
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
@@ -75,6 +80,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -101,9 +107,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onNextRequested = { nextTrack(fromUser = true) },
         onPreviousRequested = { previousTrack() },
         onTrackEnded = { nextTrack(fromUser = false) },
+        dataSourceFactory = container.trackCache.dataSourceFactory(),
     )
 
     val clockState: StateFlow<ClockState> = container.clockTicker.state
+    val isOnline: StateFlow<Boolean> = container.networkMonitor.isOnline
+    val trackCacheStats: StateFlow<TrackCacheStats> = container.trackCache.stats
+    val offlineTracks: StateFlow<List<Track>> = container.trackCache.offlineTracks
     val volumeState: StateFlow<VolumeState> = container.volumeController.state
     val brightnessLevel: StateFlow<Float> = container.brightnessController.level
     val dimOverlayAlpha: StateFlow<Float> = container.brightnessController.dimOverlayAlpha
@@ -292,6 +302,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var yandexConnectJob: Job? = null
     private var pendingAutoConnectToken: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var precacheJob: Job? = null
+    private var likedDownloadJob: Job? = null
+    private var leftForegroundAtMs: Long = 0L
+    private var wasPlayingWhenLeft: Boolean = false
+
+    private val _likedDownloadProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val likedDownloadProgress: StateFlow<Pair<Int, Int>?> = _likedDownloadProgress.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
     init {
         container.clockTicker.register()
@@ -305,6 +325,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeLocationAndSpeedcams()
         observeViewportSpeedcams()
         observeAutoDetectStockRadio()
+        observeConnectivity()
+        container.trackCache.refresh()
 
         // Start immediately with Demo Mode so karaoke & dynamic theme are ready before any network call
         val initialDemo = DemoMusicCatalog.tracks
@@ -397,6 +419,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     lastAppliedToken = updated.yandexToken
                     if (updated.yandexToken.isBlank()) {
                         cancelPendingYandexReconnect()
+        precacheJob?.cancel()
+        likedDownloadJob?.cancel()
                         container.musicRepository.logout()
                         _queue.value = DemoMusicCatalog.tracks
                         loadTrackAtIndex(0, autoPlay = false)
@@ -743,6 +767,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun maybeRefreshWeather(loc: CarLocation, force: Boolean) {
+        if (!isOnline.value) return
         if (weatherJob?.isActive == true && !force) return
         weatherJob = viewModelScope.launch {
             container.weatherRepository.refreshIfNeeded(loc.latitude, loc.longitude, force = force)
@@ -754,6 +779,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun maybeRefreshSavedPlaceEtas(loc: CarLocation, force: Boolean) {
+        if (!isOnline.value) return
         val home = _homePlace.value
         val work = _workPlace.value
         if (home == null && work == null) return
@@ -1363,6 +1389,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val list = _queue.value
         if (list.isEmpty()) return
+        if (!isOnline.value && !list.first().isDemo) {
+            val cached = offlineTracks.value
+            val nextCachedIdx = (1..list.size).map { (currentQueueIndex + it) % list.size }
+                .firstOrNull { container.trackCache.isFullyCached(list[it].id) }
+            if (nextCachedIdx != null) {
+                loadTrackAtIndex(nextCachedIdx, autoPlay = true)
+            } else if (cached.isNotEmpty()) {
+                playFromQueue(cached, 0)
+            } else {
+                showToast("Нет интернета и нет офлайн-песен")
+            }
+            return
+        }
         val nextIndex = currentQueueIndex + 1
         if (nextIndex < list.size) {
             loadTrackAtIndex(nextIndex, autoPlay = true)
@@ -1440,12 +1479,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (track.isDemo) {
                 audioController.startDemoTrack(durationMs = track.durationMs, autoPlay = autoPlay)
+            } else if (container.trackCache.isFullyCached(track.id)) {
+                // Already on disk: no network, no signed-URL resolving
+                container.trackCache.remember(track)
+                audioController.playStream(
+                    url = TrackCache.offlineUri(track.id).toString(),
+                    cacheKey = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    durationMs = track.durationMs,
+                    autoPlay = autoPlay,
+                )
+                schedulePrecache(index)
             } else {
                 container.musicRepository.resolveStreamUrl(track).fold(
                     onSuccess = { url ->
                         if (_currentTrack.value?.id == track.id) {
+                            container.trackCache.remember(track)
                             audioController.playStream(
                                 url = url,
+                                cacheKey = track.id,
                                 title = track.title,
                                 artist = track.artist,
                                 durationMs = track.durationMs,
@@ -1459,10 +1512,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     stationId = _activeWaveStation.value.stationId,
                                 )
                             }
+                            schedulePrecache(index)
                         }
                     },
                     onFailure = { err ->
-                        showToast("Поток недоступен: ${err.message}")
+                        showToast(
+                            if (!isOnline.value) "Нет интернета — доступны только офлайн-песни"
+                            else "Поток недоступен: ${err.message}",
+                        )
                     },
                 )
             }
@@ -1911,6 +1968,171 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---------- Offline / cache / resume / updates ----------
+
+    private fun observeConnectivity() {
+        container.networkMonitor.register()
+        viewModelScope.launch {
+            var previous: Boolean? = null
+            isOnline.collect { online ->
+                runCatching { MapLibre.setConnected(if (online) null else false) }
+                if (previous == false && online) {
+                    // Network is back: refresh everything that needs internet
+                    maybeRefreshWeather(carLocation.value, force = true)
+                    maybeRefreshSavedPlaceEtas(carLocation.value, force = true)
+                    val token = lastAppliedToken.orEmpty()
+                    if (token.isNotBlank() && authState.value !is AuthState.Authenticated) {
+                        connectYandexAndAutoStart(token, autoPlay = _settings.value.autoPlayMusicOnStart)
+                    }
+                }
+                previous = online
+            }
+        }
+        viewModelScope.launch {
+            settings.map { it.trackCacheLimitMb }.distinctUntilChanged().collect {
+                container.trackCache.setLimitMb(it)
+            }
+        }
+    }
+
+    /** Pre-caches the next two queue entries while the current one plays (if auto-cache is on). */
+    private fun schedulePrecache(currentIndex: Int) {
+        precacheJob?.cancel()
+        if (!_settings.value.autoCacheTracks) return
+        precacheJob = viewModelScope.launch {
+            delay(4_000L)
+            val list = _queue.value
+            for (offset in 1..2) {
+                if (!isOnline.value) return@launch
+                val t = list.getOrNull(currentIndex + offset) ?: break
+                if (t.isDemo || container.trackCache.isFullyCached(t.id)) continue
+                container.musicRepository.resolveStreamUrl(t).onSuccess { url ->
+                    container.trackCache.download(t, url)
+                }
+            }
+        }
+    }
+
+    fun setAutoCacheTracks(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAutoCacheTracks(enabled) }
+        if (!enabled) precacheJob?.cancel()
+    }
+
+    fun setTrackCacheLimitMb(limitMb: Int) {
+        viewModelScope.launch { container.preferences.setTrackCacheLimitMb(limitMb) }
+    }
+
+    fun clearTrackCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.trackCache.clear()
+            showToast("Кэш песен очищен")
+        }
+    }
+
+    fun downloadLikedTracks() {
+        if (likedDownloadJob?.isActive == true) {
+            likedDownloadJob?.cancel()
+            _likedDownloadProgress.value = null
+            return
+        }
+        likedDownloadJob = viewModelScope.launch {
+            if (!isOnline.value) {
+                showToast("Нужен интернет, чтобы скачать песни")
+                return@launch
+            }
+            val likedSource = if (_likedTracksList.value.isNotEmpty()) {
+                _likedTracksList.value
+            } else {
+                container.musicRepository.fetchLikedTracks().getOrElse { emptyList() }.also {
+                    if (it.isNotEmpty()) _likedTracksList.value = it
+                }
+            }
+            val todo = likedSource.filter { !it.isDemo }.take(MAX_LIKED_DOWNLOAD)
+            var done = 0
+            _likedDownloadProgress.value = 0 to todo.size
+            for (t in todo) {
+                if (!isActive || !isOnline.value) break
+                if (!container.trackCache.isFullyCached(t.id)) {
+                    container.musicRepository.resolveStreamUrl(t).onSuccess { url ->
+                        container.trackCache.download(t, url)
+                    }
+                } else {
+                    container.trackCache.remember(t)
+                }
+                done++
+                _likedDownloadProgress.value = done to todo.size
+            }
+            container.trackCache.refresh()
+            _likedDownloadProgress.value = null
+            showToast("Офлайн: скачано $done из ${todo.size}")
+        }
+    }
+
+    fun playOfflineTrack(index: Int) {
+        val list = offlineTracks.value
+        if (index in list.indices) playFromQueue(list, index)
+    }
+
+    fun checkForUpdates() {
+        if (_updateState.value is UpdateUiState.Checking) return
+        _updateState.value = UpdateUiState.Checking
+        viewModelScope.launch {
+            container.updateChecker.fetchLatest().fold(
+                onSuccess = { rel ->
+                    _updateState.value = if (container.updateChecker.isNewer(rel)) {
+                        UpdateUiState.Available(rel)
+                    } else {
+                        UpdateUiState.UpToDate(BuildConfig.VERSION_NAME)
+                    }
+                },
+                onFailure = {
+                    _updateState.value = UpdateUiState.Error(
+                        if (!isOnline.value) "Нет интернета" else (it.message ?: "Ошибка проверки"),
+                    )
+                },
+            )
+        }
+    }
+
+    fun downloadUpdate() {
+        val rel = (_updateState.value as? UpdateUiState.Available)?.release ?: return
+        if (container.updateChecker.startDownload(rel)) {
+            _updateState.value = UpdateUiState.Downloading(rel)
+            showToast("Загрузка началась — по готовности нажмите на уведомление")
+        } else {
+            _updateState.value = UpdateUiState.Error("Для этого устройства нет APK в релизе")
+        }
+    }
+
+    /** Called by the Activity when it goes to background (screen off / ACC off / other app). */
+    fun onAppPaused() {
+        leftForegroundAtMs = System.currentTimeMillis()
+        wasPlayingWhenLeft = isActiveSourcePlaying.value
+    }
+
+    /** Called on Activity resume: after a real sleep (>20 s) re-initialise GPS/network/music. */
+    fun onAppResumed() {
+        container.networkMonitor.refresh()
+        val awayMs = if (leftForegroundAtMs == 0L) 0L else System.currentTimeMillis() - leftForegroundAtMs
+        if (awayMs < RESUME_AFTER_SLEEP_MS) return
+        gpsTracker.startRealUpdates()
+        container.trackCache.refresh()
+        if (isOnline.value) {
+            maybeRefreshWeather(carLocation.value, force = true)
+            maybeRefreshSavedPlaceEtas(carLocation.value, force = true)
+            val token = lastAppliedToken.orEmpty()
+            if (token.isNotBlank() && authState.value !is AuthState.Authenticated) {
+                connectYandexAndAutoStart(token, autoPlay = _settings.value.autoPlayMusicOnStart)
+            }
+        }
+        if (wasPlayingWhenLeft && !userManuallyPausedOrSwitched &&
+            _activeMediaSource.value == MediaSourceMode.YANDEX &&
+            !playbackState.value.isPlaying
+        ) {
+            audioController.play()
+        }
+    }
+
     fun showToast(message: String) {
         toastJob?.cancel()
         _statusToast.value = message
@@ -1932,6 +2154,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val MAX_LIKED_DOWNLOAD = 300
+        private const val RESUME_AFTER_SLEEP_MS = 20_000L
+
         fun generateDemoCoverBitmap(accentArgb: Int, secondaryArgb: Int): Bitmap {
             val size = 128
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

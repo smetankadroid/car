@@ -48,6 +48,8 @@ data class LauncherSettings(
     val nightMapStyle: MapStylePref = MapStylePref.DARK_AUTO,
     val autoBrightnessSolar: Boolean = false,
     val autoPlayMusicOnStart: Boolean = true,
+    val autoCacheTracks: Boolean = true,
+    val trackCacheLimitMb: Int = 2048,
     val stockRadioPackage: String = "",
     val customRadioMappingJson: String = "",
     val demoGpsEnabled: Boolean = false,
@@ -82,6 +84,8 @@ class LauncherPreferences(private val context: Context) {
         val NIGHT_MAP_STYLE = stringPreferencesKey("night_map_style")
         val AUTO_BRIGHTNESS_SOLAR = booleanPreferencesKey("auto_brightness_solar")
         val AUTO_PLAY_MUSIC_ON_START = booleanPreferencesKey("auto_play_music_on_start")
+        val AUTO_CACHE_TRACKS = booleanPreferencesKey("auto_cache_tracks")
+        val TRACK_CACHE_LIMIT_MB = intPreferencesKey("track_cache_limit_mb")
         val STOCK_RADIO_PACKAGE = stringPreferencesKey("stock_radio_package")
         val CUSTOM_RADIO_MAPPING_JSON = stringPreferencesKey("custom_radio_mapping_json")
         val DEMO_GPS = booleanPreferencesKey("demo_gps_enabled")
@@ -124,6 +128,8 @@ class LauncherPreferences(private val context: Context) {
             nightMapStyle = nightStyle,
             autoBrightnessSolar = prefs[Keys.AUTO_BRIGHTNESS_SOLAR] ?: false,
             autoPlayMusicOnStart = prefs[Keys.AUTO_PLAY_MUSIC_ON_START] ?: true,
+            autoCacheTracks = prefs[Keys.AUTO_CACHE_TRACKS] ?: true,
+            trackCacheLimitMb = prefs[Keys.TRACK_CACHE_LIMIT_MB] ?: 2048,
             stockRadioPackage = prefs[Keys.STOCK_RADIO_PACKAGE].orEmpty(),
             customRadioMappingJson = prefs[Keys.CUSTOM_RADIO_MAPPING_JSON].orEmpty(),
             demoGpsEnabled = prefs[Keys.DEMO_GPS] ?: false,
@@ -211,6 +217,14 @@ class LauncherPreferences(private val context: Context) {
 
     suspend fun setAutoBrightnessSolar(enabled: Boolean) {
         context.carLauncherDataStore.edit { it[Keys.AUTO_BRIGHTNESS_SOLAR] = enabled }
+    }
+
+    suspend fun setAutoCacheTracks(enabled: Boolean) {
+        context.carLauncherDataStore.edit { it[Keys.AUTO_CACHE_TRACKS] = enabled }
+    }
+
+    suspend fun setTrackCacheLimitMb(limitMb: Int) {
+        context.carLauncherDataStore.edit { it[Keys.TRACK_CACHE_LIMIT_MB] = limitMb.coerceIn(256, 16384) }
     }
 
     suspend fun setAutoPlayMusicOnStart(enabled: Boolean) {

@@ -99,8 +99,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        viewModel.onAppPaused()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        viewModel.onAppResumed()
         viewModel.refreshPermissions()
         viewModel.refreshClock()
         applySystemBars(viewModel.settings.value.fullscreenImmersive)

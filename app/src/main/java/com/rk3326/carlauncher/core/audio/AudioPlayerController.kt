@@ -10,7 +10,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,7 @@ class AudioPlayerController(
     private val onNextRequested: () -> Unit,
     private val onPreviousRequested: () -> Unit,
     private val onTrackEnded: () -> Unit,
+    private val dataSourceFactory: DataSource.Factory? = null,
 ) {
     private val appContext = context.applicationContext
 
@@ -55,6 +58,9 @@ class AudioPlayerController(
         .build()
 
     private val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
+        .apply {
+            dataSourceFactory?.let { setMediaSourceFactory(DefaultMediaSourceFactory(it)) }
+        }
         .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
         .setHandleAudioBecomingNoisy(true)
         .build()
@@ -169,6 +175,7 @@ class AudioPlayerController(
 
     fun playStream(
         url: String,
+        cacheKey: String? = null,
         title: String,
         artist: String,
         durationMs: Long,
@@ -184,6 +191,7 @@ class AudioPlayerController(
             .build()
         val mediaItem = MediaItem.Builder()
             .setUri(url)
+            .apply { if (cacheKey != null) setCustomCacheKey(cacheKey) }
             .setMediaMetadata(metadata)
             .build()
 

@@ -30,6 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -75,6 +78,7 @@ import kotlinx.coroutines.delay
 fun LibrarySheet(
     viewModel: MainViewModel,
     showBackButton: Boolean,
+    initialSection: MusicFeedSection = MusicFeedSection.MY_WAVE,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -88,8 +92,12 @@ fun LibrarySheet(
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLibraryLoading.collectAsStateWithLifecycle()
+    val offlineTracks by viewModel.offlineTracks.collectAsStateWithLifecycle()
+    val cacheStats by viewModel.trackCacheStats.collectAsStateWithLifecycle()
+    val likedDownloadProgress by viewModel.likedDownloadProgress.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
-    var section by remember { mutableStateOf(MusicFeedSection.MY_WAVE) }
+    var section by remember(initialSection) { mutableStateOf(initialSection) }
     var searchQuery by remember { mutableStateOf("") }
 
     // Live debounced track search in Yandex Music
@@ -335,6 +343,101 @@ fun LibrarySheet(
                         isLoading = isLoading,
                         onSelect = { pl ->
                             viewModel.openPlaylist(pl)
+                            onDismiss()
+                        },
+                    )
+                }
+
+
+                MusicFeedSection.OFFLINE -> {
+                    val usedMb = (cacheStats.usedBytes / (1024L * 1024L)).toInt()
+                    val limitMb = (cacheStats.limitBytes / (1024L * 1024L)).toInt()
+                    val progress = likedDownloadProgress
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0x12FFFFFF))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflinePin,
+                            contentDescription = null,
+                            tint = trackColors.accent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Сохранено песен: ${offlineTracks.size}" +
+                                    if (!isOnline) " • Нет сети" else "",
+                                color = CarColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Кэш: $usedMb МБ из $limitMb МБ",
+                                color = CarColors.TextSecondary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(19.dp))
+                                .background(trackColors.accent.copy(alpha = 0.2f))
+                                .clickable { viewModel.downloadLikedTracks() }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = trackColors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (progress != null) "Стоп (${progress.first}/${progress.second})" else "Скачать любимые",
+                                    color = trackColors.accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (offlineTracks.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x18FFFFFF))
+                                    .clickable { viewModel.clearTrackCache() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Очистить кэш",
+                                    tint = CarColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TrackList(
+                        tracks = offlineTracks,
+                        currentTrackId = currentTrack?.id,
+                        likedIds = likedIds,
+                        isLoading = false,
+                        emptyHint = "Пока нет сохранённых песен.\nВключайте музыку онлайн — она кэшируется сама — или нажмите «Скачать любимые».",
+                        onToggleLike = { viewModel.toggleLikeTrack(it) },
+                        onSelect = { idx ->
+                            viewModel.playOfflineTrack(idx)
                             onDismiss()
                         },
                     )

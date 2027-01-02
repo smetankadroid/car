@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rk3326.carlauncher.core.radio.MediaSourceMode
 import com.rk3326.carlauncher.core.system.PermissionHelper
 import com.rk3326.carlauncher.core.yandex.AuthState
+import com.rk3326.carlauncher.core.yandex.MusicFeedSection
 import com.rk3326.carlauncher.ui.components.KaraokeMusicCard
 import com.rk3326.carlauncher.ui.components.LeftRail
 import com.rk3326.carlauncher.ui.components.MapCard
@@ -112,6 +114,10 @@ fun HomeScreen(
     val apps by viewModel.apps.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val permTick by viewModel.permissionRefreshTick.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val trackCacheStats by viewModel.trackCacheStats.collectAsStateWithLifecycle()
+    val likedDownloadProgress by viewModel.likedDownloadProgress.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     val isLiked = remember(currentTrack?.id, likedIds) {
         currentTrack?.id?.let { it in likedIds } ?: false
@@ -133,6 +139,7 @@ fun HomeScreen(
     var showWeather by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
+    var libraryInitialSection by remember { mutableStateOf(MusicFeedSection.MY_WAVE) }
     var showSettings by remember { mutableStateOf(false) }
     var showRadioDiagnostics by remember { mutableStateOf(false) }
     var showPlaceSearch by remember { mutableStateOf(false) }
@@ -285,8 +292,11 @@ fun HomeScreen(
                     showRadioDiagnostics = true
                 },
                 onOpenLibrary = {
-                    viewModel.refreshLikedTracks()
-                    viewModel.refreshPlaylists()
+                    libraryInitialSection = if (isOnline) MusicFeedSection.MY_WAVE else MusicFeedSection.OFFLINE
+                    if (isOnline) {
+                        viewModel.refreshLikedTracks()
+                        viewModel.refreshPlaylists()
+                    }
                     showLibrary = true
                 },
                 onToggleKaraoke = { viewModel.toggleKaraokeEnabled() },
@@ -392,6 +402,7 @@ fun HomeScreen(
             LibrarySheet(
                 viewModel = viewModel,
                 showBackButton = settings.fullscreenImmersive,
+                initialSection = libraryInitialSection,
                 onOpenSettings = {
                     showLibrary = false
                     showSettings = true
@@ -410,6 +421,9 @@ fun HomeScreen(
                 tomtomKeyState = tomtomKeyState,
                 speedcamInfo = speedcamInfo,
                 offlineRegionsCount = offlineRegions.count { it.isComplete },
+                trackCacheStats = trackCacheStats,
+                likedDownloadProgress = likedDownloadProgress,
+                updateState = updateState,
                 showBackButton = settings.fullscreenImmersive,
                 hasLocationPermission = hasLocationPermission,
                 hasNotificationPermission = hasNotificationPermission,
@@ -452,6 +466,17 @@ fun HomeScreen(
                     showSettings = false
                     showOfflineMaps = true
                 },
+                onOpenOfflineSongs = {
+                    showSettings = false
+                    libraryInitialSection = MusicFeedSection.OFFLINE
+                    showLibrary = true
+                },
+                onToggleAutoCacheTracks = { viewModel.setAutoCacheTracks(it) },
+                onChangeTrackCacheLimitMb = { viewModel.setTrackCacheLimitMb(it) },
+                onDownloadLikedTracks = { viewModel.downloadLikedTracks() },
+                onClearTrackCache = { viewModel.clearTrackCache() },
+                onCheckForUpdates = { viewModel.checkForUpdates() },
+                onDownloadUpdate = { viewModel.downloadUpdate() },
                 onRequestLocationPermission = onRequestLocationPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
@@ -514,6 +539,34 @@ fun HomeScreen(
                     viewModel.completeOnboarding()
                 },
             )
+        }
+
+        AnimatedVisibility(
+            visible = !isOnline,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xD91A1F29))
+                    .border(1.dp, Color(0x66FFB74D), RoundedCornerShape(18.dp))
+                    .clickable {
+                        libraryInitialSection = MusicFeedSection.OFFLINE
+                        showLibrary = true
+                    }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "Офлайн • Офлайн песни (${trackCacheStats.tracksCount})",
+                    color = Color(0xFFFFD180),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
 
         AnimatedVisibility(
